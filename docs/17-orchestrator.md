@@ -6,25 +6,49 @@
 
 LazyCode gets two workspaces, picked from the left of the menu bar: **Code** and **Orchestrator**.
 
-- **Code** is the editor as it is today. Its AI part shrinks to the basics: start a tool in the dock, see its tab, see the lines it changed. The panel's AI view and AI mode (D-46) leave Code.
-- **Orchestrator** is a full-screen place made for working with AI, in the style of T3 Code and the Code tab of Claude desktop, drawn in the terminal. Threads on the left, the conversation in the middle, the changes on the right, and a composer at the bottom.
+Switching changes the whole window, not one panel. Both modes have the same shape: one big main area and one sidebar, on the side Files is on today.
 
 ```text
-┌ ◆ Orchestrator ▾  File  Thread  View ───────────────────────────────────────────────┐
-│ THREADS          │ Fix login redirect · Claude Code · opus · worktree fix/login    │ CHANGES 3     │
-│ ▾ lazycode       │                                                                 │ M auth.go +12 │
-│   ● Fix login    │ you  The redirect loops after sign-in. Find out why.            │ M auth_test   │
-│   ◐ Add search   │                                                                 │ A redirect.go │
-│   ○ Readme tour  │ ▸ Read auth.go, session.go                       (2 tools)      │               │
-│ ▾ api            │ ▸ Ran go test ./auth                             ✓ 1.2 s        │ TODO          │
-│   ○ Rate limits  │ claude  The cookie is set after the redirect, so…               │ ✓ Find cause  │
-│ ▸ History (412)  │ ┌ Edit auth.go ─────────────────────────────────────┐           │ ◐ Fix order   │
-│                  │ │ - redirect(w, r)        + setCookie(w, s)         │           │ ○ Add test    │
-│                  │ └ Allow once  Always  Deny ─────────────────────────┘           │               │
-│                  ├─────────────────────────────────────────────────────────────────┤               │
-│ n new  / search  │ > ask, @file, /command                    plan · auto · 41% ctx │               │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+Code                                       Orchestrator
+┌─────────────────────────────┬─────────┐  ┌─────────────────────────────┬─────────┐
+│                             │ sidebar │  │                             │ sidebar │
+│            code             │ files   │  │        AI chat / tool       │ options │
+│                             │ search  │  │                             │ history │
+│                             │ git     │  │                             │ changes │
+│                             │         │  │                             │ todos   │
+├─────────────────────────────┤         │  ├─────────────────────────────┤         │
+│ dock: shells, run output    │         │  │ composer                    │         │
+└─────────────────────────────┴─────────┘  └─────────────────────────────┴─────────┘
 ```
+
+- **Code** is the editor: code tabs, the sidebar with Files, Search and Git, and the dock for shells and run output. **No AI in it**: the sidebar's AI view, the AI tabs in the dock and AI mode (D-46) all move to Orchestrator.
+- **Orchestrator** gives the whole window to AI, in the style of T3 Code and the Code tab of Claude desktop, drawn in the terminal. The main area is the open thread: its chat, or the tool's own TUI. The sidebar holds everything around it.
+
+Each mode keeps its own state, so switching back and forth puts you where you were: the same file and cursor in Code, the same thread and scroll in Orchestrator.
+
+```text
+┌ ◆ Orchestrator ▾  File  Thread  View ────────────────────────────────┬───────────────────┐
+│ Fix login redirect · Claude Code · worktree fix/login                │ ▾ THREADS     / n │
+│                                                                      │ lazycode          │
+│ you  The redirect loops after sign-in. Find out why.                 │   ● Fix login     │
+│                                                                      │   ◐ Add search    │
+│ ▸ Read auth.go, session.go                              (2 tools)    │ api               │
+│ ▸ Ran go test ./auth                                    ✓ 1.2 s      │   ○ Rate limits   │
+│ claude  The cookie is set after the redirect, so…                    │ ▸ HISTORY (412)   │
+│ ┌ Edit auth.go ───────────────────────────────────────────┐          │ ▾ OPTIONS         │
+│ │ - redirect(w, r)              + setCookie(w, s)         │          │   model  opus     │
+│ └ Allow once   Always   Deny ─────────────────────────────┘          │   mode   plan     │
+│                                                                      │   perms  ask      │
+│                                                                      │ ▾ CHANGES 3       │
+│                                                                      │   M auth.go  +12  │
+│                                                                      │   A redirect.go   │
+├──────────────────────────────────────────────────────────────────────┤ ▾ TODO            │
+│ > ask, @file, /command                                    41% ctx    │   ✓ Find cause    │
+│                                                                      │   ◐ Fix order     │
+└──────────────────────────────────────────────────────────────────────┴───────────────────┘
+```
+
+The sidebar is sections that fold, like Files today: **Threads** (this project's, by folder), **History** (every tool's past sessions), **Options** (tool, model, effort, permission mode, worktree), **Changes** (files the thread changed; Enter opens the diff in the main area), **Todo** (the agent's plan). A section can be moved to the second panel, like Code's views (P-31).
 
 ## How it will be done
 
@@ -49,7 +73,7 @@ One new package, kept to what the three drivers share:
 
 - `internal/agent`: a `Driver` per tool (claude, codex, opencode) that turns its protocol into one small event list: `Message`, `ToolCall`, `ToolResult`, `Approval`, `Diff`, `Todo`, `Usage`, `Status`, `Error`. And back: `Send`, `Interrupt`, `Answer(approval)`, `SetModel`.
 - `internal/agent/history`: reads past sessions from each tool. Claude's `~/.claude/projects/*/*.jsonl` and Codex's `~/.codex/sessions/**/*.jsonl` are JSON lines, read with the standard library. OpenCode keeps an SQLite file (`~/.local/share/opencode/opencode.db`), so it's read through `opencode` itself (its `session list` and export commands, or `serve`), not a new SQLite dependency.
-- `internal/app/orch*.go`: the workspace: thread list, conversation view, composer, changes pane. It reuses the menu bar, modals, the switcher, themes, the diff view from Git, and `term` for the fallback.
+- `internal/app/orch*.go`: the workspace: the main area (conversation or tool TUI, composer) and the sidebar's sections. `a.mode` (Code or Orchestrator) picks which one `draw` and the keys go to, the way `a.aiMode` does now. It reuses the menu bar, modals, the switcher, themes, the diff view from Git, and `term` for the fallback.
 - `internal/session` stays the saved list. A `Session` gains `Worktree` and `Source` (started here, or found in history).
 
 ## Features, in order
@@ -58,10 +82,10 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 
 ### O1: The workspace and the switch
 
-1. **Code / Orchestrator switch** at the left of the menu bar, plus a key (Alt+A takes it over from AI mode, and AI mode goes).
-2. **Thread list** grouped by project then folder, with status: working `◐`, needs you `●`, done, asleep `○`, and unread.
-3. **Each thread keeps its tool's TUI** on the right for now, so O1 is usable on day one with no protocol work.
-4. **Code's panel loses the AI view**; the dock keeps starting and showing tools.
+1. **Code / Orchestrator switch** at the left of the menu bar, plus a key (Alt+A takes it over from AI mode, and AI mode goes). It swaps the whole window, and each mode keeps its own state.
+2. **The Orchestrator sidebar** with the Threads section, grouped by project then folder, with status: working `◐`, needs you `●`, done, asleep `○`, and unread. Options, Changes and Todo come with O3 and O4.
+3. **The main area shows the thread's tool TUI** for now, so O1 is usable on day one with no protocol work.
+4. **Code loses its AI parts**: the sidebar's AI view and AI tabs in the dock. Starting a tool from Code switches to Orchestrator with the new thread open.
 
 ### O2: History of every tool
 
@@ -81,8 +105,8 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 
 ### O4: Changes and review
 
-15. **Changes pane**: every file the thread changed, with its diff, per turn and in total. Reuses the Git diff view.
-16. **Plan and todo pane**: the agent's plan and todo list, live.
+15. **Changes section**: every file the thread changed, per turn and in total. Enter opens its diff in the main area, reusing the Git diff view, and Esc goes back to the chat.
+16. **Todo section**: the agent's plan and todo list, live.
 17. **Undo a turn**: put files back to before a turn, from the tool's own checkpoint where it has one, or from git.
 18. **Comment on a diff line** and send it to the agent as the next message.
 
@@ -90,7 +114,7 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 
 19. **Worktree per thread**, optional: a new branch and folder, so several agents work on one repository at once. The thread shows its branch.
 20. **Commit, merge back, or open a PR** from the thread, through the existing Git code and `gh`.
-21. **Terminal per thread** in a drawer under the chat, in the thread's folder, for servers and tests.
+21. **Terminal per thread** in a drawer above the composer, in the thread's folder, for servers and tests.
 22. **Notifications** when a thread finishes or needs you (exists already, moves over).
 
 ### Not planned
@@ -114,7 +138,7 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 | Q-81 | Native chat over each tool's protocol, with Open in terminal as a fallback? Or keep only the tools' own TUIs and add the list, history, changes and worktrees around them? | Native, with fallback |
 | Q-82 | History of every tool, including sessions not started from LazyCode (reverses Q-32)? | Yes |
 | Q-83 | Which key switches Code and Orchestrator? | Alt+A, taking over AI mode |
-| Q-84 | Does Code keep AI tools in the dock, or does every AI thing move to Orchestrator? | Dock stays, panel's AI view goes |
+| Q-84 | Every AI thing moves to Orchestrator, including AI tabs in Code's dock? | Yes, Code has no AI. Its notifications still show there |
 | Q-85 | Worktrees on by default for new threads, or opt-in? | Opt-in |
 | Q-86 | First tool to build the native driver for? | Claude Code, it's the one installed and tested here |
 | Q-87 | The branch name is `Orchester` and the menu says Orchestrator. Keep both, or rename the branch to `feat/orchestrator` like the others? | Rename |
