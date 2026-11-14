@@ -33,11 +33,14 @@ const frame = time.Second / 60 // Terminal output redraws at most this often.
 // dirState is what belongs to one directory: its tree and its tabs (D-30).
 type dirState struct {
 	tree  *tree.Tree
-	root  *split   // The arrangement of the code's panes.
-	dock  *pane    // Terminal and AI tabs, under the code.
-	focus *pane    // The pane new tabs go in, and that keys go to. Can be the dock.
-	top   int      // First tree row on screen.
-	play  *tabItem // The tab :play last started here (Q-57).
+	root  *split // The arrangement of the code's panes.
+	dock  *pane  // Terminal tabs, under the code.
+	ai    *pane  // AI sessions' tabs, shown only in Orchestrator, one at a time.
+	focus *pane  // The pane new tabs go in, and that keys go to. Can be the dock, or ai in Orchestrator.
+	// codeFocus is where focus was in Code before Orchestrator took it, to put it back.
+	codeFocus *pane
+	top       int      // First tree row on screen.
+	play      *tabItem // The tab :play last started here (Q-57).
 }
 
 type app struct {
@@ -87,25 +90,26 @@ type app struct {
 	plugins    pluginState
 	storeApp   storeState
 
-	tabFocused  bool
-	aiMode      bool // Alt+A: the AI tree and one tool fill the window, in place of the editor.
-	chord       bool // Ctrl+K was pressed, and the next key finishes it.
-	escaped     bool // Esc was pressed in a file, so : opens the command bar next.
-	pasting     bool // Between the two bracketed paste events.
-	paste       strings.Builder
-	command     *string   // The : bar's text, when it's open.
-	switcher    *switcher // The open switcher.
-	prevProject string    // Where Alt+P starts: the project before this one, by name.
-	prevDir     string    // And Alt+D: the folder before this one in this project.
-	find        *findBar  // The open find bar.
-	prompts     []*prompt // Questions waiting for an answer. The first one is showing.
-	message     string
-	shownMsg    string
-	messages    []string // What was said, for :messages.
-	upd         updates
-	quit        bool
-	hits        []hit // What the mouse can click, from the last frame.
-	deferred    []hit // Drawn early, but above what comes later: the panels' edges.
+	tabFocused     bool
+	aiMode         bool // Orchestrator (D-47): the whole window is for AI, in place of Code.
+	codeTabFocused bool // Whether a tab had the keys in Code, for coming back to it.
+	chord          bool // Ctrl+K was pressed, and the next key finishes it.
+	escaped        bool // Esc was pressed in a file, so : opens the command bar next.
+	pasting        bool // Between the two bracketed paste events.
+	paste          strings.Builder
+	command        *string   // The : bar's text, when it's open.
+	switcher       *switcher // The open switcher.
+	prevProject    string    // Where Alt+P starts: the project before this one, by name.
+	prevDir        string    // And Alt+D: the folder before this one in this project.
+	find           *findBar  // The open find bar.
+	prompts        []*prompt // Questions waiting for an answer. The first one is showing.
+	message        string
+	shownMsg       string
+	messages       []string // What was said, for :messages.
+	upd            updates
+	quit           bool
+	hits           []hit // What the mouse can click, from the last frame.
+	deferred       []hit // Drawn early, but above what comes later: the panels' edges.
 
 	recovery      *editor.Recovery
 	autoSaves     map[*buffer.File]*time.Timer

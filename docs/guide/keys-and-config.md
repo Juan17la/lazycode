@@ -25,8 +25,8 @@ The keys come in families, so that most can be guessed: **Ctrl+Space** goes in a
 | Next area: panels, splits, the dock | Alt+W, Alt+Tab | |
 | Open or close the second panel | Ctrl+B | |
 | Show the files | Alt+E | |
-| AI mode, in and out | Alt+A, also inside a tool | `:ai` |
-| Show AI sessions in the panel | | `:sessions` |
+| Code or Orchestrator | Alt+A, also inside a tool | `:ai` |
+| Orchestrator, on its threads | | `:sessions` |
 | Show or hide the terminal dock | Alt+T | `:dock` |
 | New terminal, new AI session | Alt+Shift+T, Alt+Shift+A | `:term`, `:session` |
 | Search this directory | Alt+F | `:search` |

@@ -23,8 +23,10 @@ func (a *app) do(action string) bool {
 		a.playCommand("")
 	case "ai.mode":
 		a.toggleAIMode()
-	case "view.sessions":
-		a.showView(viewAI)
+	case "view.sessions": // The threads, in Orchestrator's sidebar.
+		a.setOrchestrator(true)
+		a.tabFocused = false
+		a.selectASession()
 	case "view.files":
 		a.showView(viewFiles)
 	case "view.git":

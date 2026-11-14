@@ -102,7 +102,7 @@ type aiRow struct {
 	e     *sessionEntry
 }
 
-// aiRows is the AI tree: every project's sessions, under the folder each tool was opened in, newest
+// aiRows is the AI tree: every project's sessions, not shells, which stay in Code, under the folder each tool was opened in, newest
 // first. Hidden ones stay saved, but aren't shown. A folder in no project goes under Other folders.
 func (a *app) aiRows() []aiRow {
 	type group struct {
@@ -116,7 +116,7 @@ func (a *app) aiRows() []aiRow {
 		g := &group{name: p.Name, of: map[string][]*sessionEntry{}}
 		for _, dir := range p.Dirs {
 			for _, e := range a.sessions.entries {
-				if !e.Hidden && !placed[e] && inDir(dir, e.Dir) {
+				if !e.Hidden && !e.isShell && !placed[e] && inDir(dir, e.Dir) {
 					placed[e] = true
 					g.of[dir] = append(g.of[dir], e)
 				}
@@ -129,7 +129,7 @@ func (a *app) aiRows() []aiRow {
 	}
 	other := &group{name: "Other folders", of: map[string][]*sessionEntry{}}
 	for _, e := range a.sessions.entries {
-		if !e.Hidden && !placed[e] {
+		if !e.Hidden && !e.isShell && !placed[e] {
 			if len(other.of[e.Dir]) == 0 {
 				other.dirs = append(other.dirs, e.Dir)
 			}
@@ -222,19 +222,41 @@ func (a *app) openTerminal(dir string, args []string) (*tabItem, error) {
 	st := a.dir()
 	_, _, tabs := a.regions()
 	_, _, dock := a.dockArea(st, tabs)
-	size := (&pane{area: dock}).content()
+	it, err := a.startIn(st, st.dock, dir, args, (&pane{area: dock}).content())
+	if err == nil {
+		a.dockHidden = false
+	}
+	return it, err
+}
+
+// openAITab starts an AI tool in Orchestrator, in the area its chat takes under the title.
+func (a *app) openAITab(dir string, args []string) (*tabItem, error) {
+	a.enterOrchestrator()
+	_, _, main := a.regions()
+	return a.startIn(a.dir(), a.dir().ai, dir, args, rect{main.x, main.y + 2, main.w, max(1, main.h-2)})
+}
+
+// startIn runs a command in a new tab at the end of p, and focuses it.
+func (a *app) startIn(st *dirState, p *pane, dir string, args []string, size rect) (*tabItem, error) {
 	t, err := term.Start(dir, args, size.w, size.h, a.requestRedraw)
 	if err != nil {
 		return nil, err
 	}
 	t.SetScrollback(a.cfg.Terminal.Scrollback)
 	it := &tabItem{term: t, w: size.w, h: size.h}
-	st.dock.tabs = append(st.dock.tabs, it)
-	st.dock.cur = len(st.dock.tabs) - 1
-	st.focus = st.dock
-	a.dockHidden = false
+	p.tabs = append(p.tabs, it)
+	p.cur = len(p.tabs) - 1
+	a.focusPane(st, p)
 	a.tabFocused = true
 	return it, nil
+}
+
+// focusPane gives a pane the keys, remembering Code's own focus when Orchestrator takes it.
+func (a *app) focusPane(st *dirState, p *pane) {
+	if p == st.ai && st.focus != st.ai {
+		st.codeFocus = st.focus
+	}
+	st.focus = p
 }
 
 // addShellEntry lists a plain terminal tab (FR-5.12).
@@ -287,14 +309,7 @@ func (a *app) openSessionPicker() {
 		}
 		s.labels = append(s.labels, label)
 	}
-	s.labels = append(s.labels, "Shell")
-	s.pick = func(i int) {
-		if i == len(tools) {
-			a.startTab(nil)
-			return
-		}
-		a.startSession(tools[i])
-	}
+	s.pick = func(i int) { a.startSession(tools[i]) }
 	a.switcher = s
 }
 
@@ -333,7 +348,7 @@ func (a *app) launch(e *sessionEntry, h session.Harness, resume bool) bool {
 		a.message = e.Name + "'s folder is missing: " + e.Dir // Q-66: the entry stays.
 		return false
 	}
-	it, err := a.openTerminal(e.Dir, h.Args(e.ID, resume))
+	it, err := a.openAITab(e.Dir, h.Args(e.ID, resume))
 	if err != nil {
 		a.message = err.Error()
 		return false
@@ -354,13 +369,15 @@ func (a *app) launch(e *sessionEntry, h session.Harness, resume bool) bool {
 // openEntry goes to a session, resuming it if it's asleep (FR-5.8). Another directory's session
 // switches there first (doc 10).
 func (a *app) openEntry(e *sessionEntry) {
+	a.enterOrchestrator()
 	if !inDir(a.dirPath(), e.Dir) {
 		a.moveToPath(e.Dir)
 	}
 	if e.tab != nil {
 		st, p := a.findTab(e.tab)
 		if st != nil {
-			st.focus, p.cur = p, slices.Index(p.tabs, e.tab)
+			a.focusPane(st, p)
+			p.cur = slices.Index(p.tabs, e.tab)
 			a.tabFocused = true
 		}
 		e.Used, a.sessions.cur = time.Now(), e
@@ -530,7 +547,7 @@ func (a *app) drawSessions(r rect) {
 	s := &a.sessions
 	a.selected(list)
 	if len(list) == 0 {
-		a.put(r.x+1, y0, maxX, "No sessions yet", a.th.muted)
+		a.put(r.x+1, y0, maxX, "No threads yet", a.th.muted)
 		a.put(r.x+1, y0+1, maxX, "n starts one", a.th.muted)
 		a.put(r.x+1, y0+2, maxX, "Del removes one", a.th.muted)
 		return
@@ -581,6 +598,9 @@ func (a *app) isViewing(it *tabItem) bool { return a.tabFocused && a.tab() == it
 
 // isVisible reports whether a tab is on screen, even if another has focus.
 func (a *app) isVisible(it *tabItem) bool {
+	if a.aiMode {
+		return a.sessions.cur != nil && a.sessions.cur.tab == it
+	}
 	return slices.ContainsFunc(a.shownPanes(a.dir()), func(p *pane) bool { return p.current() == it })
 }
 

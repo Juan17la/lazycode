@@ -457,7 +457,7 @@ func saveSplit(st *dirState, s *split) *project.Split {
 // newDirState makes a directory's state, with whatever was saved for it. It runs the first
 // time a directory is shown, so a project's other directories cost nothing until then.
 func (a *app) newDirState(path string) *dirState {
-	st := &dirState{tree: tree.New(path), dock: &pane{}}
+	st := &dirState{tree: tree.New(path), dock: &pane{}, ai: &pane{}}
 	saved := a.state.Directories[path]
 	if len(saved.OpenFolders) > 0 {
 		st.tree.Reopen(saved.OpenFolders)

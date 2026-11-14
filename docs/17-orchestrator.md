@@ -1,6 +1,6 @@
 # Orchestrator
 
-**Status:** Plan, on branch `feat/orchestrator`. The questions at the end were answered as proposed on 2026-11-14 (D-47). No code yet.
+**Status:** Plan, on branch `feat/orchestrator`. The questions at the end were answered as proposed on 2026-11-14 (D-47). O1 is built; O2 to O5 aren't.
 
 ## What it is
 
@@ -73,7 +73,7 @@ One new package, kept to what the three drivers share:
 
 - `internal/agent`: a `Driver` per tool (claude, codex, opencode) that turns its protocol into one small event list: `Message`, `ToolCall`, `ToolResult`, `Approval`, `Diff`, `Todo`, `Usage`, `Status`, `Error`. And back: `Send`, `Interrupt`, `Answer(approval)`, `SetModel`.
 - `internal/agent/history`: reads past sessions from each tool. Claude's `~/.claude/projects/*/*.jsonl` and Codex's `~/.codex/sessions/**/*.jsonl` are JSON lines, read with the standard library. OpenCode keeps an SQLite file (`~/.local/share/opencode/opencode.db`), so it's read through `opencode` itself (its `session list` and export commands, or `serve`), not a new SQLite dependency.
-- `internal/app/orch*.go`: the workspace: the main area (conversation or tool TUI, composer) and the sidebar's sections. `a.mode` (Code or Orchestrator) picks which one `draw` and the keys go to, the way `a.aiMode` does now. It reuses the menu bar, modals, the switcher, themes, the diff view from Git, and `term` for the fallback.
+- `internal/app/orch*.go`: the workspace: the main area (conversation or tool TUI, composer) and the sidebar's sections. `a.aiMode` picks which one `draw` and the keys go to. AI tabs live in each folder's `ai` pane, which only Orchestrator shows, and Code's focus is kept apart from it. It reuses the menu bar, modals, the switcher, themes, the diff view from Git, and `term` for the fallback.
 - `internal/session` stays the saved list. A `Session` gains `Worktree` and `Source` (started here, or found in history).
 
 ## Features, in order
@@ -82,7 +82,7 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 
 ### O1: The workspace and the switch
 
-1. **Code / Orchestrator switch** at the left of the menu bar, plus a key (Alt+A takes it over from AI mode, and AI mode goes). It swaps the whole window, and each mode keeps its own state.
+1. **Code / Orchestrator switch** at the left of the menu bar (just `◆` under 110 columns, to leave room for where we are), plus a key (Alt+A takes it over from AI mode, and AI mode goes). It swaps the whole window, and each mode keeps its own state.
 2. **The Orchestrator sidebar** with the Threads section, grouped by project then folder, with status: working `◐`, needs you `●`, done, asleep `○`, and unread. Options, Changes and Todo come with O3 and O4.
 3. **The main area shows the thread's tool TUI** for now, so O1 is usable on day one with no protocol work.
 4. **Code loses its AI parts**: the sidebar's AI view and AI tabs in the dock. Starting a tool from Code switches to Orchestrator with the new thread open.

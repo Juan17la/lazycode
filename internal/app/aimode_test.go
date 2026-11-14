@@ -12,19 +12,18 @@ import (
 
 func TestAIModeTogglesAndComesBack(t *testing.T) {
 	u := withTool(t, "stay", map[string]string{"a.txt": "x"})
-	u.startFake()
-
-	u.alt('a') // From inside the tool, into AI mode, still in the tool.
-	u.wait("AI sessions")
+	u.startFake() // A new thread opens in Orchestrator, in the tool.
+	u.wait("Threads")
 	u.sendLine("hello")
 	u.wait("got: hello")
 
-	u.alt('a') // Out to the editor, with the tool back in the dock.
+	u.alt('a') // Out to Code, which shows no AI.
 	u.wait("Editor")
-	u.waitGone("AI sessions")
+	u.waitGone("Threads")
+	u.waitGone("Fake 1")
 
 	u.alt('a') // And back, into the same tool, ready to type.
-	u.wait("AI sessions")
+	u.wait("Threads")
 	u.sendLine("again")
 	u.wait("got: again")
 
@@ -37,13 +36,13 @@ func TestAIModeTogglesAndComesBack(t *testing.T) {
 func TestAIModeWithNoSessions(t *testing.T) {
 	u := withTool(t, "stay", nil)
 	u.alt('a')
-	u.wait("No sessions yet. n starts one")
+	u.wait("No threads yet. n starts one")
 	u.press("n")
 	u.wait("Start a session")
 	u.press("Fake")
 	u.key(tcell.KeyEnter)
 	u.wait("tool args: --session-id")
-	u.wait("AI sessions") // Still in AI mode, showing the new one.
+	u.wait("Threads") // Still in AI mode, showing the new one.
 }
 
 func TestAITreeGroupsByProjectAndFolder(t *testing.T) {
