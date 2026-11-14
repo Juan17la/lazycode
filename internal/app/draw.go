@@ -169,8 +169,6 @@ func (a *app) drawPanel(st *dirState, index int, r rect) {
 	switch a.viewIn(index) {
 	case viewFiles:
 		a.drawTree(st, body)
-	case viewAI:
-		a.drawSessions(body)
 	case viewGit:
 		a.drawGit(body)
 	case viewSearch:

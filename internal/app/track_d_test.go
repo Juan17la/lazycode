@@ -102,11 +102,10 @@ func (u *ui) sendLine(text string) {
 func TestStartingASession(t *testing.T) {
 	u := withTool(t, "stay", nil)
 	u.run("sessions")
-	u.wait("No sessions yet")
+	u.wait("No threads yet")
 	u.press("n")
 	u.wait("Start a session")
-	u.wait("Claude Code") // The defaults are listed too (FR-5.2).
-	u.wait("Shell")       // And plain shells (FR-5.12).
+	u.wait("Claude Code") // The defaults are listed too (FR-5.2). Shells are Code's.
 	u.press("Fake")
 	u.key(tcell.KeyEnter)
 
@@ -147,7 +146,7 @@ func TestMissingToolIsMarkedAndSaysSo(t *testing.T) {
 	u.press("Ghost")
 	u.key(tcell.KeyEnter)
 	u.wait("can't find lazycode-no-such-tool")
-	u.wait("No sessions yet") // It isn't added to the list.
+	u.wait("No threads yet") // It isn't added to the list.
 }
 
 func TestRenameAndHide(t *testing.T) {
@@ -167,7 +166,7 @@ func TestRenameAndHide(t *testing.T) {
 
 	u.key(tcell.KeyDelete)
 	u.wait("deleted from the list. The tool still has its chat")
-	u.wait("No sessions yet")
+	u.wait("No threads yet")
 	u.waitCount("auth rewrite", 1) // Only in the message: its tab stops with it.
 }
 
@@ -257,52 +256,33 @@ func TestExitedSessionKeepsItsTabThenSleeps(t *testing.T) {
 	u.wait("exited with code 9")
 	u.run("sessions")
 	u.wait("✗ Fake 1")
-	u.alt('e')
-	u.key(tcell.KeyCtrlW)
-	u.wait("No tabs here.")
-	u.run("sessions")
+	u.key(tcell.KeyCtrlW) // Closes the shown thread's tab, from the sidebar.
 	u.wait("○ Fake 1")
 }
 
-func TestShellsAreListedAndGoWithTheirTab(t *testing.T) {
+func TestShellsStayInCode(t *testing.T) {
 	u := withTool(t, "stay", nil)
 	tool, _ := os.Executable()
 	u.run("term " + tool)
 	u.wait("tool args:")
 	name := strings.TrimSuffix(filepath.Base(tool), filepath.Ext(tool))
+	u.wait("❯ " + name) // In Code's dock.
 	u.key(tcell.KeyCtrlBackslash)
 	u.run("sessions")
+	u.wait("No threads yet") // And not a thread.
+	u.alt('a')
 	u.wait("❯ " + name)
-	u.alt('e')
-	u.key(tcell.KeyCtrlW)
-	u.run("sessions")
-	u.wait("No sessions yet")
 }
 
 func TestViewsInPanels(t *testing.T) {
 	u := withTool(t, "stay", map[string]string{"a.txt": "x"})
 	u.wait("a.txt")
-	u.run("sessions")
-	u.wait("No sessions yet")
+	u.run("sessions") // The threads are Orchestrator's, in place of Code.
+	u.wait("No threads yet")
 	u.waitGone("a.txt")
-	u.clickOn("▤") // A click on an icon brings the view forward.
+	u.alt('e') // A Code view goes back to Code.
 	u.wait("a.txt")
-	u.run("sessions")
-	u.wait("No sessions yet")
-	u.alt('e')
-	u.wait("a.txt")
-
-	// With a window wide enough, the AI view can have its own panel, beside Files.
-	u.screen.SetSize(120, 30)
-	u.post(tcell.NewEventResize(120, 30))
-	u.run("sessions")
-	u.run("view")
-	u.wait("a.txt")
-	u.wait("No sessions yet")
-	u.key(tcell.KeyCtrlB) // Closing the panel can't lose it.
-	u.wait("Files")
-	u.run("sessions")
-	u.wait("No sessions yet")
+	u.waitGone("No threads yet")
 }
 
 // Status and sleep, with the clock passed in, so that tests don't wait half an hour.
@@ -472,9 +452,7 @@ func TestResizeIsntTakenForWork(t *testing.T) {
 
 // hideTab makes sure the session's tab isn't on screen, which a sleeping session needs.
 func hideTab(a *app, e *sessionEntry) {
-	st, p := a.findTab(e.tab)
-	st.focus = p
-	p.cur = len(p.tabs) // No current tab, so it's hidden.
+	a.setOrchestrator(false) // Code never shows an AI tab.
 }
 
 func TestSleepingFollowsTheRules(t *testing.T) {

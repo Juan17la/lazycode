@@ -129,7 +129,7 @@ var Catalog = []Entry{
 	{"Show", "view.files", "Files"},
 	{"Show", "view.git", "Git"},
 	{"Show", "view.search", "Find in this folder"},
-	{"Show", "ai.mode", "AI mode, in and out"},
+	{"Show", "ai.mode", "Code or Orchestrator"},
 	{"Show", "view.terminal", "Terminal dock, show or hide"},
 	{"Show", "panel.toggle_second", "Second panel, open or close"},
 	{"Show", "view.wrap", "Word wrap, on or off"},

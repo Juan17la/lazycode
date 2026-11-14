@@ -12,7 +12,7 @@ import (
 func TestPanelHeaderListsAllViewsAndClicksSwitch(t *testing.T) {
 	u := start(t, map[string]string{"a.txt": "x"})
 	u.screen.SetSize(100, 30)
-	u.wait("▤ Files  ⎇  ⌕  ✻")
+	u.wait("▤ Files  ⎇ Git  ⌕ Search ") // With AI gone to Orchestrator, all three have room.
 	u.clickOn("⎇")
 	u.wait("⎇ Git")
 	u.wait("▤ Files  ⎇ Git") // Every view says its name when there is room.

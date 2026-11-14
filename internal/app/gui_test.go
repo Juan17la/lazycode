@@ -416,12 +416,12 @@ func TestGoToLineAndAbout(t *testing.T) {
 	u.wait("Version")
 }
 
-func TestBarHasEightMenus(t *testing.T) {
+func TestBarHasTheModeAndEightMenus(t *testing.T) {
 	var names []string
 	for _, group := range menuBar {
 		names = append(names, group.name)
 	}
-	if got := strings.Join(names, " "); got != "File Project Edit View Go Terminal Git Help" {
+	if got := strings.Join(names, " "); got != modeMenu+" File Project Edit View Go Terminal Git Help" {
 		t.Error(got)
 	}
 }

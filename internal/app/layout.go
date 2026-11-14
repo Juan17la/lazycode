@@ -145,12 +145,6 @@ func (a *app) regions() (first, second, tabs rect) {
 		return first, second, tabs
 	}
 	width := a.panelWidth(w)
-	if a.aiMode { // The tree on the left, the tool in the rest.
-		first = rect{0, 1, min(width, w/2), tabs.h}
-		tabs.x = first.w + 1
-		tabs.w -= first.w + 1
-		return first, second, tabs
-	}
 	onLeft := a.cfg.UI.Sidebar != "right"
 	first = rect{0, 1, width, tabs.h}
 	if !onLeft {
@@ -159,7 +153,7 @@ func (a *app) regions() (first, second, tabs rect) {
 		tabs.x = width + 1
 	}
 	tabs.w -= width + 1
-	if a.showSecond && w >= minWidthForSecondPanel {
+	if a.showSecond && !a.aiMode && w >= minWidthForSecondPanel { // Orchestrator has one sidebar.
 		second = rect{0, 1, width, tabs.h}
 		if onLeft {
 			second.x = w - width
@@ -204,7 +198,7 @@ func (a *app) layout(st *dirState) (dividers []divider) {
 // The dock: terminal and AI tabs, under the code (a line away from the code's own tabs).
 
 // panes returns every pane of a directory, shown or not.
-func (st *dirState) panes() []*pane { return append(st.root.panes(), st.dock) }
+func (st *dirState) panes() []*pane { return append(st.root.panes(), st.dock, st.ai) }
 
 // dockVisible reports whether the dock is on screen. With no terminals, it takes no room.
 func (a *app) dockVisible(st *dirState) bool { return len(st.dock.tabs) > 0 && !a.dockHidden }
@@ -212,7 +206,7 @@ func (a *app) dockVisible(st *dirState) bool { return len(st.dock.tabs) > 0 && !
 // shownPanes returns the panes on screen.
 func (a *app) shownPanes(st *dirState) []*pane {
 	if a.dockVisible(st) {
-		return st.panes()
+		return append(st.root.panes(), st.dock)
 	}
 	return st.root.panes()
 }
@@ -451,9 +445,14 @@ func (a *app) removeTab(st *dirState, p *pane, it *tabItem) {
 	p.tabs = slices.Delete(p.tabs, i, i+1) // Clears the old slot, so the tab can be freed.
 	p.spans = nil                          // A hidden or empty pane isn't drawn again to clear them.
 	p.cur = max(0, min(p.cur, len(p.tabs)-1))
-	if p == st.dock && len(p.tabs) == 0 {
+	switch {
+	case p == st.dock && len(p.tabs) == 0:
 		a.leaveDock(st)
-	} else if len(p.tabs) == 0 && st.root.pane == nil {
+	case p == st.ai: // An empty one stays, and Code gets its own focus back on leaving.
+		if len(p.tabs) == 0 && st.focus == p {
+			a.tabFocused = false
+		}
+	case len(p.tabs) == 0 && st.root.pane == nil:
 		st.root = st.root.without(p)
 		if st.focus == p {
 			st.focus = st.root.panes()[0]
@@ -483,7 +482,8 @@ const (
 )
 
 // allViews are in the order the header row shows them (doc 07).
-var allViews = []string{viewFiles, viewGit, viewSearch, viewAI}
+// AI isn't one: its tree is Orchestrator's sidebar.
+var allViews = []string{viewFiles, viewGit, viewSearch}
 
 // viewsIn returns the views in a panel, in header order.
 func (a *app) viewsIn(panel int) []string {
@@ -521,15 +521,12 @@ func (a *app) focusedView() string {
 
 // showView brings a view to the front of its panel, opening the panel if needed, and focuses it.
 func (a *app) showView(view string) {
-	a.aiMode = false
+	a.setOrchestrator(false)
 	panel := a.panelOf[view]
 	a.onTop[panel] = view
 	a.focusPanel = panel
 	a.tabFocused = false
 	a.closeFind()
-	if view == viewAI {
-		a.selectASession()
-	}
 	if panel == 1 {
 		a.showSecond = true
 	}
@@ -558,23 +555,16 @@ func (a *app) setFilesPanel(panel int) {
 	}
 }
 
-// moveFilesView moves the focused view to the other panel, opening it if needed. AI moves alone, and
-// the other three move together. The Files group is what moves when focus is on a tab.
+// moveFilesView moves Files, Git and Search together to the other panel, opening it if needed.
 func (a *app) moveFilesView() {
-	if !a.tabFocused && a.focusedView() == viewAI {
-		a.panelOf[viewAI] = 1 - a.panelOf[viewAI]
-		a.focusPanel = a.panelOf[viewAI]
-		a.onTop[a.focusPanel] = viewAI
-	} else {
-		view := a.focusedView()
-		if view == "" || view == viewAI {
-			view = viewFiles
-		}
-		a.setFilesPanel(1 - a.panelOf[view])
-		a.focusPanel = a.panelOf[view]
-		a.onTop[a.focusPanel] = view
+	view := a.focusedView()
+	if view == "" {
+		view = viewFiles
 	}
-	if a.panelOf[viewFiles] == 1 || a.panelOf[viewAI] == 1 {
+	a.setFilesPanel(1 - a.panelOf[view])
+	a.focusPanel = a.panelOf[view]
+	a.onTop[a.focusPanel] = view
+	if a.panelOf[viewFiles] == 1 {
 		a.showSecond = true
 	}
 }

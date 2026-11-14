@@ -1,6 +1,6 @@
 # Decision Log
 
-**Status:** Current up to Q-80. To change a decision, add a new entry that replaces the old one, instead of editing history.
+**Status:** Current up to Q-87. To change a decision, add a new entry that replaces the old one, instead of editing history.
 
 ## Decided by the owner
 
@@ -51,6 +51,7 @@ Date for all entries: 2026-11-03.
 | D-44 | The app behaves like a GUI: code tabs on top and a bottom dock for terminals and AI, a menu bar, windows for settings, appearance, themes, plugins, shortcuts and forms, dragging with the mouse, and shortcuts in families (Alt shows, Alt+Shift makes, Ctrl for the file) | Replaces Alt+O, Alt+I, Alt+H, Alt+S for split, Shift+Alt+F and Ctrl+K then A. A terminal app can't change its font or how much text fits, which is the terminal's zoom, so "fonts" are bold and italics plus the icon set | Owner's request, 2026-11-05 |
 | D-45 | Switching is a key away from anywhere: Ctrl+Space goes in and out of a tab (Ctrl+\\ only leaves), and Alt+P, Alt+D, Alt+W and Alt+V work inside terminal tabs. The project and folder lists start on the previous one, take 1–9, and Esc closes them in one press. Alt+W is the next area (the old Next split is gone). F2 renames, N is new, and the menu bar has a Project menu. | Ctrl+\\ needs two hands on a Spanish keyboard, and switching from an AI session took four keys. Costs Alt+D in bash and Alt+P in Claude Code. | 2026-11-11 |
 | D-46 | AI mode: Alt+A, from anywhere and from inside a tool, swaps the editor for two panes, the AI tree and the shown tool. It comes back to the session used last. The tree, in AI mode and in the panel, groups every project's sessions by project, then by the folder the tool was opened in, newest first. Alt+, and Alt+. go through the sessions, and Alt+W or Tab goes between the tree and the tool. Only sessions started from LazyCode are listed (Q-32 stands). | Alt+A no longer shows the panel's AI view, which is in the View menu and `:sessions`. Later stages add status from hooks, an inbox, sending context, prompts, search and worktrees. | 2026-11-12 |
+| D-47 | Orchestrator (doc 17): the menu bar switches the whole window between Code and Orchestrator, each a main area plus one sidebar, each keeping its own state. Code has no AI. Orchestrator talks to Claude Code, Codex and OpenCode through their own protocols, with the tool's TUI as a fallback, and lists every tool's history. Alt+A switches. Worktrees per thread are opt-in. Claude Code's driver comes first | Replaces D-46 (AI mode) and Q-32 (only sessions started here). Q-33 holds for tools with no protocol, and through Open in terminal | 2026-11-14 |
 
 Other details are recorded in [01-requirements.md](01-requirements.md).
 

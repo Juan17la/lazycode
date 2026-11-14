@@ -1,26 +1,50 @@
 package app
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"time"
 )
 
-// AI mode: one key swaps the editor for two panes, the AI tree on the left and the chosen tool's own
-// screen on the right. Its tab still belongs to its folder's dock, so leaving puts it back as it was.
+// Orchestrator (D-47, doc 17): the whole window swaps between Code and Orchestrator. Code is the editor
+// with no AI in it. Orchestrator is the shown thread in the main area and the threads in the sidebar,
+// on the side Files is on. AI tabs live in each folder's ai pane, which only Orchestrator shows, and
+// each mode keeps its own focus, so going back and forth puts you where you were.
 
-// toggleAIMode is Alt+A. Coming in goes back to the session used last, in its own project.
-func (a *app) toggleAIMode() {
-	a.closeFind()
+// toggleAIMode is Alt+A and the mode menu.
+func (a *app) toggleAIMode() { a.setOrchestrator(!a.aiMode) }
+
+// enterOrchestrator switches to Orchestrator, leaving what it shows as it is.
+func (a *app) enterOrchestrator() {
 	if a.aiMode {
-		a.aiMode = false
-		if st := a.dir(); a.tabFocused && st.focus == st.dock {
-			a.dockHidden = false // The tool that was on screen stays on screen.
-		}
 		return
 	}
-	a.aiMode = true
-	a.tabFocused = false
+	a.closeFind()
+	a.codeTabFocused = a.tabFocused
+	a.aiMode, a.tabFocused = true, false
+}
+
+// setOrchestrator switches modes. Coming in goes back to the session used last, in its own project.
+func (a *app) setOrchestrator(on bool) {
+	switch {
+	case on == a.aiMode:
+		return
+	case !on:
+		a.closeFind()
+		a.aiMode = false
+		for _, st := range a.dirs {
+			if st.focus == st.ai {
+				st.focus = st.codeFocus
+				if st.focus == nil || st.focus == st.ai || !slices.Contains(st.panes(), st.focus) {
+					st.focus = st.root.panes()[0]
+				}
+			}
+		}
+		a.tabFocused = a.codeTabFocused && a.tab() != nil
+		return
+	}
+	a.enterOrchestrator()
 	e := a.sessions.cur
 	if e == nil || !slices.Contains(a.sessions.entries, e) || e.Hidden {
 		e = nil
@@ -53,7 +77,7 @@ func (a *app) aiSync() {
 	case it.sess != nil:
 		a.sessions.cur = it.sess
 	default:
-		a.aiMode = false
+		a.setOrchestrator(false)
 	}
 }
 
@@ -90,9 +114,9 @@ func (a *app) doInAIMode(action string) bool {
 		a.stepSession(-1)
 	case "tab.next":
 		a.stepSession(1)
-	case "split.right", "split.down", "view.move", "file.new", "view.terminal":
-		a.aiMode = false
-		return false // Editor things, done in the editor.
+	case "split.right", "split.down", "view.move", "file.new", "view.terminal", "terminal.new":
+		a.setOrchestrator(false)
+		return false // Code things, done in Code.
 	default:
 		return false
 	}
@@ -124,15 +148,21 @@ func (a *app) stepSession(delta int) {
 	a.sessions.cur, a.tabFocused = e, false
 }
 
-// drawAIMode draws the tree in the first region and the shown tool in the rest.
+// drawAIMode draws the threads in the sidebar and the shown tool in the main area.
 func (a *app) drawAIMode(st *dirState) {
 	left, _, right := a.regions()
 	style := a.th.border
 	if !a.tabFocused {
 		style = a.th.borderFocus
 	}
-	a.fillBorder(rect{left.x + left.w, left.y, 1, left.h}, style)
-	a.put(left.x+1, left.y, left.x+left.w, a.viewIcon(viewAI)+" AI sessions", a.th.primary)
+	if left.w > 0 {
+		line := left.x + left.w // The line is on the main area's side of the sidebar.
+		if left.x > 0 {
+			line = left.x - 1
+		}
+		a.fillBorder(rect{line, left.y, 1, left.h}, style)
+	}
+	a.put(left.x+1, left.y, left.x+left.w, a.viewIcon(viewAI)+" Threads", a.th.primary)
 	a.fillBorder(rect{left.x, left.y + 1, left.w, 1}, style)
 	a.drawSessions(rect{left.x + 1, left.y + 1, left.w - 2, left.h - 1})
 
@@ -141,6 +171,11 @@ func (a *app) drawAIMode(st *dirState) {
 	title := "No session"
 	if e != nil {
 		title = e.marker() + " " + e.Name
+		if e.tab != nil && e.tab.term != nil {
+			if done, code := e.tab.term.Exited(); done {
+				title += fmt.Sprintf(" [exit %d]", code)
+			}
+		}
 	}
 	x := a.put(right.x+1, right.y, maxX, title, a.th.primary)
 	if e != nil {
@@ -150,8 +185,8 @@ func (a *app) drawAIMode(st *dirState) {
 	content := rect{right.x, right.y + 2, right.w, max(0, right.h-2)}
 	switch {
 	case e == nil:
-		a.put(content.x+1, content.y+1, maxX, "No sessions yet. n starts one, from the tree.", a.th.muted)
-		a.put(content.x+1, content.y+2, maxX, a.keyFor("ai.mode")+" goes back to the editor.", a.th.muted)
+		a.put(content.x+1, content.y+1, maxX, "No threads yet. n starts one, from the sidebar.", a.th.muted)
+		a.put(content.x+1, content.y+2, maxX, a.keyFor("ai.mode")+" goes back to Code.", a.th.muted)
 	case e.tab == nil || e.tab.term == nil:
 		a.put(content.x+1, content.y+1, maxX, e.Name+" is asleep, and Enter in the tree resumes it.", a.th.muted)
 	default:
