@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,8 +50,15 @@ type sessionList struct {
 	folded  map[string]bool // Folded groups in the tree, by row key.
 	cur     *sessionEntry   // The one AI mode shows, and comes back to.
 	path    string
-	send    func(title, body string)
-	cpuOf   func(pid int) (time.Duration, error)
+	// History (O2): past sessions, and the one shown read only in the main area instead of cur.
+	history     []session.Past
+	histReading bool
+	histRead    bool
+	past        *session.Past
+	turns       []session.Turn
+	scroll      int
+	send        func(title, body string)
+	cpuOf       func(pid int) (time.Duration, error)
 }
 
 func (a *app) loadSessions() {
@@ -100,6 +108,7 @@ type aiRow struct {
 	label string
 	depth int
 	e     *sessionEntry
+	past  *session.Past // A History row.
 }
 
 // aiRows is the AI tree: every project's sessions, not shells, which stay in Code, under the folder each tool was opened in, newest
@@ -150,7 +159,12 @@ func (a *app) aiRows() []aiRow {
 		}
 		for _, dir := range g.dirs {
 			list := g.of[dir]
-			slices.SortStableFunc(list, func(l, r *sessionEntry) int { return r.Created.Compare(l.Created) })
+			slices.SortStableFunc(list, func(l, r *sessionEntry) int {
+				if l.Pinned != r.Pinned {
+					return pick(l.Pinned, -1, 1) // Pinned first.
+				}
+				return r.Created.Compare(l.Created)
+			})
 			depth := 1
 			if len(g.dirs) > 1 { // One folder needs no heading of its own.
 				key := "d:" + dir
@@ -165,7 +179,7 @@ func (a *app) aiRows() []aiRow {
 			}
 		}
 	}
-	return rows
+	return append(rows, a.historyRows()...)
 }
 
 // selected returns the tree's selected row, keeping the selection on a row.
@@ -185,7 +199,7 @@ func (a *app) selectEntry(e *sessionEntry) {
 			a.sessions.sel = i
 			return
 		}
-		clear(a.sessions.folded)
+		maps.DeleteFunc(a.sessions.folded, func(key string, _ bool) bool { return key != historyKey })
 	}
 }
 
@@ -322,7 +336,7 @@ func (a *app) startSession(h session.Harness) {
 		return
 	}
 	e := &sessionEntry{Session: session.Session{ID: id, Name: a.nextName(h.Name), Harness: h.Name, Dir: dir, Created: time.Now()}}
-	if a.launch(e, h, false) {
+	if a.launch(e, h, h.Args(e.ID, false), false) {
 		a.sessions.entries = append(a.sessions.entries, e)
 		a.saveSessions()
 		a.selectEntry(e)
@@ -338,8 +352,8 @@ func (a *app) nextName(tool string) string {
 	}
 }
 
-// launch runs the tool and gives the entry its tab. It reports whether that worked.
-func (a *app) launch(e *sessionEntry, h session.Harness, resume bool) bool {
+// launch runs the tool with args and gives the entry its tab. It reports whether that worked.
+func (a *app) launch(e *sessionEntry, h session.Harness, args []string, resume bool) bool {
 	if _, err := exec.LookPath(h.Command); err != nil {
 		a.message = h.Name + " isn't installed: can't find " + h.Command
 		return false
@@ -348,7 +362,7 @@ func (a *app) launch(e *sessionEntry, h session.Harness, resume bool) bool {
 		a.message = e.Name + "'s folder is missing: " + e.Dir // Q-66: the entry stays.
 		return false
 	}
-	it, err := a.openAITab(e.Dir, h.Args(e.ID, resume))
+	it, err := a.openAITab(e.Dir, args)
 	if err != nil {
 		a.message = err.Error()
 		return false
@@ -357,7 +371,7 @@ func (a *app) launch(e *sessionEntry, h session.Harness, resume bool) bool {
 	it.sess = e
 	e.tab, e.status = it, session.Running
 	e.Used = time.Now()
-	a.sessions.cur = e
+	a.sessions.cur, a.sessions.past = e, nil
 	e.seenOutput, e.seenBells, e.cpuAt = time.Now(), 0, time.Time{}
 	e.resumedAt = time.Time{}
 	if resume {
@@ -380,7 +394,7 @@ func (a *app) openEntry(e *sessionEntry) {
 			p.cur = slices.Index(p.tabs, e.tab)
 			a.tabFocused = true
 		}
-		e.Used, a.sessions.cur = time.Now(), e
+		e.Used, a.sessions.cur, a.sessions.past = time.Now(), e, nil
 		a.saveSessions()
 		return
 	}
@@ -389,7 +403,8 @@ func (a *app) openEntry(e *sessionEntry) {
 		a.message = e.Harness + " isn't in the tool list any more, so " + e.Name + " can't start."
 		return
 	}
-	a.launch(e, h, h.CanResume()) // Without resume fields it starts afresh (Q-59).
+	resume := e.resumes(h) // Without resume fields it starts afresh (Q-59).
+	a.launch(e, h, h.Args(e.ID, resume), resume)
 }
 
 func (a *app) findTab(it *tabItem) (*dirState, *pane) {
@@ -435,6 +450,10 @@ func (a *app) doInSessionsView(action string) bool {
 	case "tree.select":
 		switch {
 		case !ok:
+		case row.past != nil && s.past == row.past: // Read, then Enter again resumes it.
+			a.openEntry(a.adopt(row.past))
+		case row.past != nil:
+			a.showPast(row.past)
 		case row.e != nil:
 			a.openEntry(row.e)
 		default:
@@ -454,11 +473,24 @@ func (a *app) doInSessionsView(action string) bool {
 				break
 			}
 		}
-	case "tree.refresh": // Nothing to refresh here, and r is refresh everywhere else. F2 renames.
+	case "tree.refresh": // Reads History again. F2 renames.
+		a.loadHistory(true)
 	case "session.hide":
-		if ok && row.e != nil {
-			a.hideEntry(row.e)
+		if ok && (row.e != nil || row.past != nil) {
+			a.hideEntry(a.entryOf(row))
 		}
+	case "session.fork":
+		if ok {
+			a.forkRow(row)
+		}
+	case "session.pin":
+		if ok && (row.e != nil || row.past != nil) {
+			a.pinRow(row)
+		}
+	case "panel.search":
+		a.searchThreads()
+	case "move.page_up", "move.page_down":
+		s.scroll += pick(action == "move.page_up", -1, 1) * 20
 	default:
 		return false
 	}
@@ -490,10 +522,10 @@ func (a *app) renameInPanel() bool {
 		return true
 	case viewAI:
 		row, ok := a.selected(a.aiRows())
-		if !ok || row.e == nil {
+		if !ok || (row.e == nil && row.past == nil) {
 			return true
 		}
-		e := row.e
+		e := a.entryOf(row)
 		a.ask1Line("Rename to:", e.Name, func(name string) {
 			e.Name = name
 			if e.tab != nil && e.tab.term != nil {
@@ -506,11 +538,16 @@ func (a *app) renameInPanel() bool {
 	return false
 }
 
-// hideEntry removes an entry from the list for good, stopping it if it's running. It never touches a
-// tool's own data (Q-60), so the chat is still in the tool.
+// hideEntry removes an entry from the list for good, stopping it if it's running. One from History is
+// archived instead, so it doesn't come back there. It never touches a tool's own data (Q-60), so the
+// chat is still in the tool.
 func (a *app) hideEntry(e *sessionEntry) {
 	s := &a.sessions
-	s.entries = slices.DeleteFunc(s.entries, func(other *sessionEntry) bool { return other == e })
+	if e.Past {
+		e.Hidden = true
+	} else {
+		s.entries = slices.DeleteFunc(s.entries, func(other *sessionEntry) bool { return other == e })
+	}
 	if s.cur == e {
 		s.cur = nil
 	}
@@ -569,6 +606,11 @@ func (a *app) drawSessions(r rect) {
 		row := list[i]
 		y := y0 + i - top
 		x := r.x + 1 + 2*row.depth
+		if p := row.past; p != nil {
+			style := pick(i == s.sel && focused, a.th.active, pick(s.past == p, a.th.primary, a.th.muted))
+			a.put(x, y, maxX, "◷ "+p.Title, style)
+			continue
+		}
 		if row.e == nil {
 			style := a.th.muted
 			if i == s.sel && focused {
@@ -660,7 +702,7 @@ func (a *app) maybeSleep(e *sessionEntry, now time.Time) {
 		After:     after,
 		SinceOut:  now.Sub(e.tab.term.LastOutput()),
 		Focused:   a.isVisible(e.tab),
-		CanResume: ok && h.CanResume(),
+		CanResume: ok && e.resumes(h),
 	}
 	if done, _ := e.tab.term.Exited(); done {
 		return

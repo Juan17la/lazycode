@@ -16,6 +16,7 @@ import (
 	"github.com/Juan17la/lazycode/internal/editor"
 	"github.com/Juan17la/lazycode/internal/keymap"
 	"github.com/Juan17la/lazycode/internal/project"
+	"github.com/Juan17la/lazycode/internal/session"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -23,6 +24,7 @@ import (
 // that dies with unsaved work.
 func TestMain(m *testing.M) {
 	askFirstQuestions = false
+	readHistory = func([]string) []session.Past { return nil } // Never the real tools' files.
 	if mode := os.Getenv("LAZYCODE_TEST_TOOL"); mode != "" {
 		runFakeTool(mode)
 	}

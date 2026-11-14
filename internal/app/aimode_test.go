@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -77,5 +79,46 @@ func TestAITreeGroupsByProjectAndFolder(t *testing.T) {
 	a.selectEntry(a.sessions.entries[2]) // front, folded away: it unfolds.
 	if row, _ := a.selected(a.aiRows()); row.label != "front" || row.e == nil {
 		t.Fatalf("selected %+v", row)
+	}
+}
+
+func TestHistoryReadsThenResumes(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "past-1.jsonl")
+	os.WriteFile(file, []byte(`{"type":"user","message":{"role":"user","content":"Fix the login"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The cookie was late."}]}}
+`), 0o644) //nolint:errcheck // Read back below.
+	old := readHistory
+	t.Cleanup(func() { readHistory = old })
+	readHistory = func(dirs []string) []session.Past {
+		return []session.Past{{Harness: "Fake", ID: "past-1", Title: "Fix the login", Dir: dirs[0], Path: file, Updated: time.Now()}}
+	}
+	u := withTool(t, "stay", nil)
+	u.alt('a')
+	u.wait("History (1)")
+	u.key(tcell.KeyEnter) // Unfold it.
+	u.wait("◷ Fix the login")
+	u.key(tcell.KeyDown)
+	u.key(tcell.KeyEnter) // Read it.
+	u.wait("The cookie was late.")
+	u.wait("Enter in the sidebar resumes it")
+	u.key(tcell.KeyEnter) // Resume it, as a thread of its own.
+	u.wait("tool args: --resume past-1")
+	u.waitGone("History (1)")
+
+	u.key(tcell.KeyCtrlBackslash) // Archived: off the list, and not back in History.
+	u.key(tcell.KeyDelete)
+	u.wait("is deleted from the list")
+	u.waitGone("◷ Fix the login")
+	u.waitGone("History (1)")
+}
+
+func TestPinnedThreadsComeFirst(t *testing.T) {
+	a, first, _ := sessionApp(t)
+	first.Created = time.Now().Add(-time.Hour)
+	newer := &sessionEntry{Session: session.Session{Name: "newer", Dir: first.Dir, Created: time.Now()}}
+	a.sessions.entries = append(a.sessions.entries, newer)
+	a.pinRow(aiRow{e: first})
+	if rows := a.aiRows(); rows[1].e != first || rows[2].e != newer {
+		t.Fatalf("pinned isn't first: %+v", rows)
 	}
 }
