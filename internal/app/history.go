@@ -130,7 +130,13 @@ func (a *app) forkRow(row aiRow) {
 	if !inDir(a.dirPath(), dir) {
 		a.moveToPath(dir)
 	}
-	if a.launch(e, h, h.Fork(id, newID), false) {
+	started := false
+	if a.native(e) {
+		started = a.startChat(e, h, id)
+	} else {
+		started = a.launch(e, h, h.Fork(id, newID), false)
+	}
+	if started {
 		a.sessions.entries = append(a.sessions.entries, e)
 		a.sessions.past = nil
 		a.saveSessions()

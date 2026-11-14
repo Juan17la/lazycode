@@ -20,6 +20,9 @@ import (
 
 // runFakeTool plays an AI tool: it shows its arguments, and how it's started says what it does.
 func runFakeTool(mode string) {
+	if mode == "claude" {
+		runFakeClaude()
+	}
 	fmt.Println("tool args:", strings.Join(os.Args[1:], " "))
 	fmt.Println("cwd:", filepath.Base(mustGetwd()))
 	if os.Getenv("CLAUDECODE") != "" {
@@ -77,7 +80,13 @@ resume_args = ["--resume", "{id}"]
 [[harness]]
 name = "Plain"
 command = %q
-`, tool, tool)})
+
+[[harness]]
+name = "Claude Code"
+command = %q
+start_args = ["--session-id", "{id}"]
+resume_args = ["--resume", "{id}"]
+`, tool, tool, tool)})
 }
 
 // startFake picks the fake tool in the session list.
