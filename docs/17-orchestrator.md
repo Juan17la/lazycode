@@ -1,6 +1,6 @@
 # Orchestrator
 
-**Status:** Plan only, on branch `Orchester`. Everything here is **Proposed** until the owner answers the questions at the end.
+**Status:** Plan, on branch `feat/orchestrator`. The questions at the end were answered as proposed on 2026-11-14 (D-47). No code yet.
 
 ## What it is
 
@@ -78,7 +78,7 @@ One new package, kept to what the three drivers share:
 
 ## Features, in order
 
-Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's app are used and asked for most. Each stage is its own branch from `Orchester`.
+Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's app are used and asked for most. Each stage is its own branch from `feat/orchestrator`.
 
 ### O1: The workspace and the switch
 
@@ -133,7 +133,9 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 
 ## Questions for the owner
 
-| # | Question | Proposed |
+All answered as proposed (D-47).
+
+| # | Question | Decided |
 |---|---|---|
 | Q-81 | Native chat over each tool's protocol, with Open in terminal as a fallback? Or keep only the tools' own TUIs and add the list, history, changes and worktrees around them? | Native, with fallback |
 | Q-82 | History of every tool, including sessions not started from LazyCode (reverses Q-32)? | Yes |
