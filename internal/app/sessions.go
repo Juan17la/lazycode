@@ -32,7 +32,8 @@ const (
 type sessionEntry struct {
 	session.Session
 	isShell     bool
-	tab         *tabItem // Nil while it's sleeping.
+	tab         *tabItem // Nil while it's sleeping, or shown as a chat.
+	chat        *chat    // A native thread's, while it runs (O3).
 	status      session.Status
 	resumedAt   time.Time
 	seenOutput  time.Time // Output up to here has been looked at, or reported.
@@ -336,7 +337,7 @@ func (a *app) startSession(h session.Harness) {
 		return
 	}
 	e := &sessionEntry{Session: session.Session{ID: id, Name: a.nextName(h.Name), Harness: h.Name, Dir: dir, Created: time.Now()}}
-	if a.launch(e, h, h.Args(e.ID, false), false) {
+	if a.startThread(e, h) {
 		a.sessions.entries = append(a.sessions.entries, e)
 		a.saveSessions()
 		a.selectEntry(e)
@@ -350,6 +351,18 @@ func (a *app) nextName(tool string) string {
 			return name
 		}
 	}
+}
+
+// startThread runs a new thread: as a chat where it can be one, or in the tool's screen.
+func (a *app) startThread(e *sessionEntry, h session.Harness) bool {
+	if a.native(e) {
+		if _, err := exec.LookPath(h.Command); err != nil {
+			a.message = h.Name + " isn't installed: can't find " + h.Command
+			return false
+		}
+		return a.startChat(e, h, "")
+	}
+	return a.launch(e, h, h.Args(e.ID, false), false)
 }
 
 // launch runs the tool with args and gives the entry its tab. It reports whether that worked.
@@ -387,6 +400,12 @@ func (a *app) openEntry(e *sessionEntry) {
 	if !inDir(a.dirPath(), e.Dir) {
 		a.moveToPath(e.Dir)
 	}
+	if e.chat != nil {
+		e.Used, a.sessions.cur, a.sessions.past = time.Now(), e, nil
+		a.tabFocused = true
+		a.saveSessions()
+		return
+	}
 	if e.tab != nil {
 		st, p := a.findTab(e.tab)
 		if st != nil {
@@ -401,6 +420,15 @@ func (a *app) openEntry(e *sessionEntry) {
 	h, ok := a.harness(e.Harness)
 	if !ok {
 		a.message = e.Harness + " isn't in the tool list any more, so " + e.Name + " can't start."
+		return
+	}
+	if a.native(e) {
+		if _, err := exec.LookPath(h.Command); err != nil {
+			a.message = h.Name + " isn't installed: can't find " + h.Command
+			return
+		}
+		a.startChat(e, h, "")
+		a.saveSessions()
 		return
 	}
 	resume := e.resumes(h) // Without resume fields it starts afresh (Q-59).
@@ -551,6 +579,7 @@ func (a *app) hideEntry(e *sessionEntry) {
 	if s.cur == e {
 		s.cur = nil
 	}
+	e.stopChat()
 	if e.tab != nil {
 		if st, p := a.findTab(e.tab); st != nil {
 			a.removeTab(st, p, e.tab)
@@ -743,6 +772,9 @@ func (a *app) sleepEntry(e *sessionEntry) {
 func (a *app) quitCommand() {
 	working := 0
 	for _, e := range a.sessions.entries {
+		if e.chat != nil && e.chat.busy {
+			working++
+		}
 		if !e.isShell && e.tab != nil && e.tab.term != nil {
 			if done, _ := e.tab.term.Exited(); !done && time.Since(e.tab.term.LastOutput()) < quietPeriod {
 				working++

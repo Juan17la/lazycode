@@ -81,7 +81,7 @@ func Start(dir string, args []string, width, height int, onOutput func()) (*Tab,
 	}
 	cmd := p.Command(path, args[1:]...)
 	cmd.Dir = dir
-	cmd.Env = append(toolEnv(os.Environ()), "TERM=xterm-256color", "COLORTERM=truecolor")
+	cmd.Env = append(ToolEnv(os.Environ()), "TERM=xterm-256color", "COLORTERM=truecolor")
 	if err := cmd.Start(); err != nil {
 		p.Close()
 		return nil, fmt.Errorf("start %s: %w", args[0], err)
@@ -116,10 +116,10 @@ func Start(dir string, args []string, width, height int, onOutput func()) (*Tab,
 	return t, nil
 }
 
-// toolEnv removes what would make a tool think it's running inside another copy of itself.
+// ToolEnv removes what would make a tool think it's running inside another copy of itself.
 // With CLAUDE* variables set, as when LazyCode is started from inside Claude Code, Claude Code
 // turns off saving its transcript, and then a session can't resume (M0-08).
-func toolEnv(env []string) []string {
+func ToolEnv(env []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
 		return strings.HasPrefix(strings.ToUpper(entry), "CLAUDE")
 	})

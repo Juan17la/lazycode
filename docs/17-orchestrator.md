@@ -1,6 +1,6 @@
 # Orchestrator
 
-**Status:** Plan, on branch `feat/orchestrator`. The questions at the end were answered as proposed on 2026-11-14 (D-47). O1 and O2 are built; O3 to O5 aren't. Codex's resume and fork flags (`codex resume`, `codex fork`) are untested, as it isn't installed here, and OpenCode has no fork.
+**Status:** Plan, on branch `feat/orchestrator`. The questions at the end were answered as proposed on 2026-11-14 (D-47). O1 to O3 are built; O4 and O5 aren't. O3 covers Claude Code only: Codex and OpenCode threads still open in their own screens. Approvals come over Claude's own pipe (`--permission-prompt-tool stdio`), so no MCP server was needed. Not covered yet: answering AskUserQuestion, which shows as an approval, and images. Codex's resume and fork flags (`codex resume`, `codex fork`) are untested, as it isn't installed here, and OpenCode has no fork.
 
 ## What it is
 

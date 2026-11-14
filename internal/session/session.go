@@ -97,15 +97,20 @@ func NewID() (string, error) {
 
 // Session is what's saved about one. Removing a session only hides it (Q-60).
 type Session struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	Harness string    `json:"harness"`
-	Dir     string    `json:"directory"`
-	Hidden  bool      `json:"hidden,omitempty"`
-	Pinned  bool      `json:"pinned,omitempty"` // Listed first.
-	Past    bool      `json:"past,omitempty"`   // Found in History, so the ID is the tool's own and resumes.
-	Created time.Time `json:"created,omitzero"` // Orders the AI tree, newest first.
-	Used    time.Time `json:"used,omitzero"`    // AI mode comes back to the last one used.
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Harness string `json:"harness"`
+	Dir     string `json:"directory"`
+	Hidden  bool   `json:"hidden,omitempty"`
+	Pinned  bool   `json:"pinned,omitempty"` // Listed first.
+	Past    bool   `json:"past,omitempty"`   // Found in History, so the ID is the tool's own and resumes.
+	// A native chat's (O3), kept for when it starts again.
+	Mode     string    `json:"mode,omitempty"`
+	Model    string    `json:"model,omitempty"`
+	Effort   string    `json:"effort,omitempty"`
+	Terminal bool      `json:"terminal,omitempty"` // Opened in the tool's own screen instead of as a chat.
+	Created  time.Time `json:"created,omitzero"`   // Orders the AI tree, newest first.
+	Used     time.Time `json:"used,omitzero"`      // AI mode comes back to the last one used.
 }
 
 // Status is what a session is doing (doc 10).

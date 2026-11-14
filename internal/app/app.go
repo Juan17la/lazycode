@@ -285,7 +285,7 @@ func (a *app) post(f func()) {
 // leaveFinishedTab gives the keys back when a focused terminal tab's command ends.
 // Otherwise they'd keep going to a tool that's gone, and : would seem to do nothing.
 func (a *app) leaveFinishedTab() {
-	if !a.tabFocused {
+	if !a.tabFocused || a.curChat() != nil { // A chat has no tab, and keeps the keys.
 		return
 	}
 	it := a.tab()
@@ -317,6 +317,9 @@ func (a *app) dir() *dirState {
 func (a *app) tab() *tabItem { return a.dir().focus.current() }
 
 func (a *app) closeAllTabs() {
+	for _, e := range a.sessions.entries {
+		e.stopChat()
+	}
 	var wg sync.WaitGroup
 	for _, st := range a.dirs {
 		for _, p := range st.panes() {
@@ -413,6 +416,8 @@ func (a *app) finishPaste(text string) {
 	case a.review == nil && len(a.prompts) == 0 && a.command == nil && a.switcher == nil && !a.tabFocused && a.focusedView() == viewSearch:
 		a.searchPaste(text)
 	case a.command != nil || a.switcher != nil || len(a.prompts) > 0:
+	case a.tabFocused && a.curChat() != nil:
+		a.curChat().insert(text)
 	case !a.tabFocused || it == nil:
 		a.message = "Not pasted: click a file or a terminal first."
 	case it.term != nil:
@@ -456,7 +461,7 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 		return
 	}
 	toggle := keymap.Name(ev) == keymap.Toggle
-	if toggle && !a.tabFocused && a.agentTab() != nil && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil {
+	if toggle && !a.tabFocused && (a.agentTab() != nil || a.curChat() != nil) && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil {
 		a.enterTab() // Ctrl+Space again goes back in: it works from one hand, both ways.
 		return
 	}
@@ -483,6 +488,10 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 		return
 	}
 	if !a.tabFocused && !a.chord && a.handlePanelKey(ev) { // A chord's second key is the keymap's.
+		return
+	}
+	if a.tabFocused && a.curChat() != nil {
+		a.chatKey(a.sessions.cur, ev)
 		return
 	}
 	it := a.tab()

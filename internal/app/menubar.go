@@ -81,6 +81,16 @@ func init() {
 			// The action is only for the hint, Alt+A: do runs first, so picking the mode you're in stays put.
 			{label: "Code", action: "ai.mode", do: func(a *app) { a.setOrchestrator(false) }, checked: func(a *app) bool { return !a.aiMode }},
 			{label: "Orchestrator", action: "ai.mode", do: func(a *app) { a.setOrchestrator(true) }, checked: func(a *app) bool { return a.aiMode }},
+			{},
+			{label: "Model…", do: func(a *app) { a.chooseModel() }},
+			{label: "Effort…", do: func(a *app) { a.chooseEffort() }},
+			{label: "Permission Mode…", do: func(a *app) { a.chooseMode() }},
+			{label: "Interrupt", do: func(a *app) {
+				if c := a.curChat(); c != nil {
+					a.interrupt(c)
+				}
+			}},
+			{label: "Open in Terminal", do: func(a *app) { a.toggleTerminal() }, checked: func(a *app) bool { return a.sessions.cur != nil && a.sessions.cur.Terminal }},
 		}, nil},
 		{"File", []menuItem{
 			{label: "New File…", action: "file.new"},
