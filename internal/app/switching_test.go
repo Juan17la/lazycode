@@ -100,7 +100,8 @@ func TestArrowsStopOnTerminalAndGoOnToGit(t *testing.T) {
 	u := start(t, map[string]string{"a.txt": "one\n"})
 	u.wait("a.txt")
 	u.alt('m')
-	u.wait("Orchestrator") // The mode comes first.
+	u.wait("Orchestrator") // The mode comes first, with its key.
+	u.wait("Alt+A")
 	u.key(tcell.KeyRight)
 	u.wait("Save All")
 	for range 5 { // Project, Edit, View, Go, Terminal.

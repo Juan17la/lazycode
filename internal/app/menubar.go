@@ -78,8 +78,9 @@ func init() {
 	}
 	menuBar = []menuGroup{
 		{modeMenu, []menuItem{
-			{label: "Code", do: func(a *app) { a.setOrchestrator(false) }, checked: func(a *app) bool { return !a.aiMode }},
-			{label: "Orchestrator", do: func(a *app) { a.setOrchestrator(true) }, checked: func(a *app) bool { return a.aiMode }},
+			// The action is only for the hint, Alt+A: do runs first, so picking the mode you're in stays put.
+			{label: "Code", action: "ai.mode", do: func(a *app) { a.setOrchestrator(false) }, checked: func(a *app) bool { return !a.aiMode }},
+			{label: "Orchestrator", action: "ai.mode", do: func(a *app) { a.setOrchestrator(true) }, checked: func(a *app) bool { return a.aiMode }},
 		}, nil},
 		{"File", []menuItem{
 			{label: "New File…", action: "file.new"},
