@@ -25,8 +25,14 @@ func TestArgs(t *testing.T) {
 	if got := opencode.Args(id, true); !slices.Equal(got, want) {
 		t.Errorf("opencode: %v", got)
 	}
-	if got := codex.Args(id, true); !slices.Equal(got, []string{"codex"}) {
-		t.Errorf("codex: %v", got)
+	if got := codex.Args(id, false); !slices.Equal(got, []string{"codex"}) {
+		t.Errorf("codex start: %v", got)
+	}
+	if got := codex.Args(id, true); !slices.Equal(got, []string{"codex", "resume", id}) {
+		t.Errorf("codex resume, from History: %v", got)
+	}
+	if got := claude.Fork("old", id); !slices.Equal(got, []string{"claude", "--resume", "old", "--fork-session", "--session-id", id}) {
+		t.Errorf("claude fork: %v", got)
 	}
 	if codex.CanResume() || !claude.CanResume() {
 		t.Error("CanResume is wrong")

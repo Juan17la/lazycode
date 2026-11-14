@@ -320,14 +320,14 @@ func sessionApp(t *testing.T) (*app, *sessionEntry, *sent) {
 	t.Cleanup(screen.Fini)
 	a := newApp(screen, []project.Project{{Name: "p", Dirs: []string{dir}}}, dir, "")
 	t.Cleanup(func() { close(a.done); a.closeAllTabs() })
-	a.cfg.Harness = []session.Harness{{Name: "Fake", Command: tool, ResumeArgs: []string{"--resume", "{id}"}}}
+	a.cfg.Harness = []session.Harness{{Name: "Fake", Command: tool, StartArgs: []string{"--session-id", "{id}"}, ResumeArgs: []string{"--resume", "{id}"}}}
 	notices := &sent{}
 	a.sessions.send = notices.add
 	a.sessions.cpuOf = func(int) (time.Duration, error) { return 0, nil }
 	e := &sessionEntry{Session: session.Session{ID: "11111111-2222-4333-8444-555555555555", Name: "Fake 1", Harness: "Fake", Dir: dir}}
 	a.sessions.entries = append(a.sessions.entries, e)
 	h, _ := a.harness("Fake")
-	if !a.launch(e, h, false) {
+	if !a.launch(e, h, h.Args(e.ID, false), false) {
 		t.Fatal(a.message)
 	}
 	waitText(t, e.tab.term, "tool args")

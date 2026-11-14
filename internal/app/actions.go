@@ -52,6 +52,8 @@ func (a *app) do(action string) bool {
 			return true
 		}
 		a.message = a.keyFor("view.sessions") + " shows the sessions, where this removes one from the list."
+	case "panel.search", "session.fork", "session.pin": // /, f and p in Orchestrator's sidebar.
+		a.message = a.keyFor("view.sessions") + " shows the threads, where this works."
 	case "project.switch":
 		a.openProjectHub(projectItems)
 	case "directory.switch":

@@ -1,6 +1,6 @@
 # Orchestrator
 
-**Status:** Plan, on branch `feat/orchestrator`. The questions at the end were answered as proposed on 2026-11-14 (D-47). O1 is built; O2 to O5 aren't.
+**Status:** Plan, on branch `feat/orchestrator`. The questions at the end were answered as proposed on 2026-11-14 (D-47). O1 and O2 are built; O3 to O5 aren't. Codex's resume and fork flags (`codex resume`, `codex fork`) are untested, as it isn't installed here, and OpenCode has no fork.
 
 ## What it is
 

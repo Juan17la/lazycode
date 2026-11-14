@@ -23,6 +23,7 @@ func (a *app) enterOrchestrator() {
 	a.closeFind()
 	a.codeTabFocused = a.tabFocused
 	a.aiMode, a.tabFocused = true, false
+	a.loadHistory(false)
 }
 
 // setOrchestrator switches modes. Coming in goes back to the session used last, in its own project.
@@ -169,6 +170,12 @@ func (a *app) drawAIMode(st *dirState) {
 	e := a.sessions.cur
 	maxX := right.x + right.w
 	title := "No session"
+	if p := a.sessions.past; p != nil && e == nil {
+		a.put(right.x+1, right.y, maxX, pastTitle(p), a.th.primary)
+		a.fillBorder(rect{right.x, right.y + 1, right.w, 1}, a.th.border)
+		a.drawPast(rect{right.x, right.y + 2, right.w, max(0, right.h-2)})
+		return
+	}
 	if e != nil {
 		title = e.marker() + " " + e.Name
 		if e.tab != nil && e.tab.term != nil {
@@ -185,7 +192,7 @@ func (a *app) drawAIMode(st *dirState) {
 	content := rect{right.x, right.y + 2, right.w, max(0, right.h-2)}
 	switch {
 	case e == nil:
-		a.put(content.x+1, content.y+1, maxX, "No threads yet. n starts one, from the sidebar.", a.th.muted)
+		a.put(content.x+1, content.y+1, maxX, either(len(a.sessions.history) > 0, "No thread open. Enter on one in History reads it, and n starts one.", "No threads yet. n starts one, from the sidebar."), a.th.muted)
 		a.put(content.x+1, content.y+2, maxX, a.keyFor("ai.mode")+" goes back to Code.", a.th.muted)
 	case e.tab == nil || e.tab.term == nil:
 		a.put(content.x+1, content.y+1, maxX, e.Name+" is asleep, and Enter in the tree resumes it.", a.th.muted)

@@ -107,6 +107,7 @@ var defaults = map[Context]map[string]string{
 		"up": "tree.up", "down": "tree.down", "left": "tree.close", "right": "tree.open",
 		"enter": "tree.select", "tab": "tab.enter", "r": "tree.refresh", ":": "command.open",
 		"n": "panel.new", "f2": "lsp.rename", "delete": "session.hide", "ctrl+z": "tree.undo_delete",
+		"/": "panel.search", "f": "session.fork", "p": "session.pin",
 	},
 }
 
