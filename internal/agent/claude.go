@@ -181,6 +181,13 @@ func (c *Claude) Answer(id string, allow, always bool) {
 	c.write(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": id, "response": answer}})
 }
 
+// AnswerWith allows an Approval with the input changed, such as AskUserQuestion's with the answers in it.
+func (c *Claude) AnswerWith(id string, input json.RawMessage) {
+	c.inputs.Delete(id)
+	c.write(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": id,
+		"response": map[string]any{"behavior": "allow", "updatedInput": input}}})
+}
+
 // Close stops the tool.
 func (c *Claude) Close() {
 	c.in.Close() //nolint:errcheck // Stopping either way.
@@ -265,7 +272,7 @@ func (c *Claude) parse(data []byte) []Event {
 			return nil
 		}
 		c.inputs.Store(l.RequestID, pending{l.Request.Input, l.Request.Suggestions})
-		return []Event{{Kind: Approval, ID: l.RequestID, Tool: l.Request.Tool, Input: summary(l.Request.Input)}}
+		return []Event{{Kind: Approval, ID: l.RequestID, Tool: l.Request.Tool, Input: summary(l.Request.Input), Raw: l.Request.Input}}
 	case "stream_event":
 		var e struct {
 			Delta struct {
