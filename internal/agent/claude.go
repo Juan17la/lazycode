@@ -9,9 +9,13 @@ package agent
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,7 +30,7 @@ const (
 	Delta                  // Text as it's typed.
 	Text                   // A finished block of the assistant's text.
 	Thinking               // The assistant thought. Its text is usually withheld.
-	ToolCall               // Tool, Input, ID.
+	ToolCall               // Tool, Input, ID, Raw. An edit also has Path and Before.
 	ToolResult             // ID, Text, IsError.
 	Approval               // Tool, Input, ID: the tool asks before running it.
 	UserEcho               // Text the tool says the user sent, such as "[Request interrupted by user]".
@@ -51,7 +55,16 @@ type Event struct {
 	Context  int
 	Window   int
 	Cost     float64
+	Raw      json.RawMessage // A tool call's whole input.
+	Path     string          // The file an edit is about to change.
+	Before   *[]byte         // What it held before, or nil if it didn't exist (O4, for undo).
 }
+
+// Edits are the tools that change files, with what names the file in their input.
+var Edits = map[string]string{"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+
+// maxBefore is the largest file kept for undo.
+const maxBefore = 8 << 20
 
 // Claude is one running `claude -p`.
 type Claude struct {
@@ -287,7 +300,7 @@ func (c *Claude) parse(data []byte) []Event {
 			case p.Type == "thinking":
 				out = append(out, Event{Kind: Thinking, Text: p.Text})
 			case p.Type == "tool_use":
-				out = append(out, Event{Kind: ToolCall, ID: p.ID, Tool: p.Name, Input: summary(p.Input)})
+				out = append(out, c.toolCall(p))
 			case p.Type == "tool_result":
 				out = append(out, Event{Kind: ToolResult, ID: p.ToolUseID, Text: resultText(p.Content), IsError: p.IsError})
 			}
@@ -309,13 +322,48 @@ func (c *Claude) parse(data []byte) []Event {
 	return nil
 }
 
+// toolCall is a tool_use as an event. An edit's file is read now, as the message comes before the
+// tool runs, so the turn can be undone.
+// ponytail: in modes that don't ask, the tool may write first if this read is slow. Claude's own
+// checkpoints are the upgrade, once print mode gives a way to them.
+func (c *Claude) toolCall(p content) Event {
+	e := Event{Kind: ToolCall, ID: p.ID, Tool: p.Name, Input: summary(p.Input), Raw: p.Input}
+	key, ok := Edits[p.Name]
+	if !ok {
+		return e
+	}
+	var fields map[string]any
+	json.Unmarshal(p.Input, &fields) //nolint:errcheck // No path, no snapshot.
+	path, _ := fields[key].(string)
+	if path == "" {
+		return e
+	}
+	if !filepath.IsAbs(path) && c.cmd != nil {
+		path = filepath.Join(c.cmd.Dir, path)
+	}
+	e.Path = filepath.Clean(path)
+	info, err := os.Stat(e.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist): // A new file: undo removes it.
+	case err != nil || !info.Mode().IsRegular() || info.Size() > maxBefore:
+		e.Path = "" // Not kept, so it isn't undone.
+	default:
+		data, err := os.ReadFile(e.Path)
+		if err != nil {
+			e.Path = ""
+		}
+		e.Before = &data
+	}
+	return e
+}
+
 // summary is a tool input's most telling field, such as the command or the file.
 func summary(input json.RawMessage) string {
 	var fields map[string]any
 	if json.Unmarshal(input, &fields) != nil {
 		return ""
 	}
-	for _, key := range []string{"command", "file_path", "path", "pattern", "url", "query", "description", "prompt"} {
+	for _, key := range []string{"command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description", "prompt"} {
 		if s, ok := fields[key].(string); ok && s != "" {
 			return s
 		}

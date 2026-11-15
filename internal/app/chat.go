@@ -79,6 +79,13 @@ type chat struct {
 	files            []string // The project's, for @, once read.
 	suggest          []string
 	suggestAt        int
+	// O4: what the turns changed, the agent's list, and the diff shown instead of the chat.
+	turn    int      // Messages sent, so the turn an edit is in.
+	prompts []string // Each turn's message.
+	changed []*changedFile
+	todos   []todo
+	diff    *diffView
+	told    string // Said to the tool with the next message, such as that a turn was undone.
 }
 
 // native reports whether a thread is shown as a chat: Claude Code's, unless it was opened in its screen.
@@ -197,11 +204,23 @@ func (a *app) chatEvent(e *sessionEntry, ev agent.Event) {
 			add(&chatItem{kind: ciThinking})
 		}
 	case agent.ToolCall:
+		if ev.Path != "" {
+			c.noteEdit(ev)
+		}
+		if n := len(c.todos); strings.HasPrefix(ev.Tool, "Todo") || strings.HasPrefix(ev.Tool, "Task") {
+			c.noteTodos(ev.Tool, ev.Raw)
+			if len(c.todos) != n || ev.Tool == "TodoWrite" {
+				ev.Input = fmt.Sprintf("%d to do", len(c.todos))
+			}
+		}
 		add(&chatItem{kind: ciTool, tool: ev.Tool, input: ev.Input, id: ev.ID})
 	case agent.ToolResult:
 		for _, it := range slices.Backward(c.items) {
 			if it.kind == ciTool && it.id == ev.ID {
 				it.result, it.failed, it.done = ev.Text, ev.IsError, true
+				if ev.IsError {
+					c.dropEdit(ev.ID)
+				}
 				break
 			}
 		}
@@ -267,7 +286,10 @@ func (a *app) sendChat(c *chat, text string) {
 func (a *app) sendNow(c *chat, text string) {
 	c.items = append(c.items, &chatItem{kind: ciUser, text: text})
 	c.busy = true
-	c.drv.Send(text)
+	c.turn++
+	c.prompts = append(c.prompts, text)
+	c.drv.Send(c.told + text)
+	c.told = ""
 }
 
 // pendingApproval is the first approval still waiting for an answer.
@@ -331,6 +353,10 @@ func (a *app) chatKey(e *sessionEntry, ev *tcell.EventKey) {
 			a.do(action)
 			return
 		}
+	}
+	if c.diff != nil {
+		a.diffKey(e, name)
+		return
 	}
 	if it := c.pendingApproval(); it != nil {
 		switch name {
@@ -798,7 +824,7 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 		parts = append(parts, fmt.Sprintf("$%.2f", c.cost))
 	}
 	x := a.put(r.x+1, status, maxX, strings.Join(parts, " · "), a.th.muted)
-	a.put(x, status, maxX, "   Shift+Tab mode · Ctrl+O tool output · ◆ menu: model, effort", a.th.muted)
+	a.put(x, status, maxX, "   Shift+Tab mode · Ctrl+O tool output · ◆ menu: model, effort, undo", a.th.muted)
 }
 
 // tokens is a count as 200K or 1M.

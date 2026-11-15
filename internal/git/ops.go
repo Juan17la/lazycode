@@ -2,8 +2,10 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -48,6 +50,33 @@ func Diff(ctx context.Context, root string, f File) (text string, truncated bool
 		text = "No changes to show for " + Clean(f.Path) + ".\n"
 	}
 	return text, cut, nil
+}
+
+// DiffText compares two versions of a file as a unified diff, from its first hunk. It runs no
+// external diff or conversion program, and needs no repository.
+func DiffText(ctx context.Context, before, after []byte) (string, error) {
+	dir, err := os.MkdirTemp("", "lazycode-diff-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "a"), before, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b"), after, 0o600); err != nil {
+		return "", err
+	}
+	// Not as a read: --attr-source needs a repository, and a new temporary folder has nothing to run.
+	out, _, err := run(ctx, dir, true, readTimeout, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", "a", "b")
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) || exit != nil && exit.ExitCode() != 1 { // 1 is "they differ".
+		return "", err
+	}
+	text := sanitizeText(string(out))
+	if i := strings.Index(text, "\n@@"); i >= 0 {
+		return text[i+1:], nil
+	}
+	return "", nil
 }
 
 func untrackedDiff(root, path string) string {

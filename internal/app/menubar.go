@@ -90,6 +90,7 @@ func init() {
 					a.interrupt(c)
 				}
 			}},
+			{label: "Undo Turn…", do: func(a *app) { a.chooseUndo() }},
 			{label: "Open in Terminal", do: func(a *app) { a.toggleTerminal() }, checked: func(a *app) bool { return a.sessions.cur != nil && a.sessions.cur.Terminal }},
 		}, nil},
 		{"File", []menuItem{

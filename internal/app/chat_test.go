@@ -17,6 +17,7 @@ func runFakeClaude() {
 	out := json.NewEncoder(os.Stdout)
 	say := func(v string) { fmt.Println(v) }
 	in := bufio.NewScanner(os.Stdin)
+	edit := "" // The file an allowed edit writes.
 	for in.Scan() {
 		var m struct {
 			Type    string `json:"type"`
@@ -37,6 +38,18 @@ func runFakeClaude() {
 			say(`{"type":"result","subtype":"error_during_execution","is_error":true}`)
 		case m.Request.Subtype == "set_permission_mode":
 			say(`{"type":"system","subtype":"status","permissionMode":"acceptEdits"}`)
+		case m.Type == "control_response" && edit != "":
+			os.WriteFile(edit, []byte("one\nTWO\nthree\n"), 0o644) //nolint:errcheck // The test checks the file.
+			edit = ""
+			say(`{"type":"user","message":{"role":"user","content":[{"tool_use_id":"e1","type":"tool_result","content":"edited"}]}}`)
+			say(`{"type":"result","subtype":"success"}`)
+		case m.Type == "user" && strings.HasPrefix(m.Message.Content, "edit "):
+			edit = strings.TrimPrefix(m.Message.Content, "edit ")
+			out.Encode(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{ //nolint:errcheck // Stdout.
+				map[string]any{"type": "tool_use", "id": "k1", "name": "TaskCreate", "input": map[string]string{"subject": "Fix the second line"}},
+				map[string]any{"type": "tool_use", "id": "e1", "name": "Edit", "input": map[string]string{"file_path": edit}},
+			}}})
+			say(`{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{}}}`)
 		case m.Type == "control_response":
 			say(`{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"ran it"}]}}`)
 			say(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"approved done"}]}}`)
@@ -94,4 +107,53 @@ func TestNativeChat(t *testing.T) {
 	if strings.Contains(u.text(), "queued: later") {
 		t.Fatal("still queued")
 	}
+}
+
+func TestChatChanges(t *testing.T) {
+	u := withTool(t, "claude", nil)
+	file := t.TempDir() + "/notes.txt"
+	if err := os.WriteFile(file, []byte("one\ntwo\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u.alt('a')
+	u.press("n")
+	u.wait("Start a session")
+	u.press("Claude Code")
+	u.key(tcell.KeyEnter)
+	u.wait("Ask, @ for a file")
+
+	u.sendLine("edit " + file)
+	u.wait("Edit asks to run")
+	u.press("y")
+	u.wait("Changes (1)") // The sidebar lists the file and the agent's list.
+	u.wait("○ Fix the second line")
+	u.wait("1 to do")
+
+	u.clickOn("M notes.txt") // The file in the sidebar shows its diff.
+	u.wait("+TWO")
+	u.wait("-two")
+	for range 3 { // Down to the added line, and comment on it.
+		u.key(tcell.KeyDown)
+	}
+	u.press("c")
+	u.wait("Comment on")
+	u.sendLine("why upper case?")
+	u.wait("Sent.")
+	u.key(tcell.KeyEsc) // Back to the chat, where the comment went with its line.
+	u.wait("notes.txt, line 2:")
+	u.wait("+TWO")
+	u.wait("echo: About")
+
+	u.clickOn("◆") // Undo puts it back, once confirmed.
+	u.clickOn("Undo Turn…")
+	u.wait("Undo back to before")
+	u.key(tcell.KeyEnter)
+	u.wait("Put 1 file back")
+	u.press("y")
+	u.wait("Put back 1 file to before turn 1.")
+	if data, _ := os.ReadFile(file); string(data) != "one\ntwo\nthree\n" {
+		t.Fatalf("not put back: %q", data)
+	}
+	u.sendLine("next") // The tool is told with the next message.
+	u.wait("echo: (I undid your edits from turn 1")
 }
