@@ -15,6 +15,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 ### Changed
 
 - AI tabs and the AI view moved from Code to Orchestrator. Alt+A switches modes instead of AI mode.
+- A rule sets the menu bar and the status line apart from the panels, and border lines now join where they meet (┬ ├ ┼ ┴).
 
 ## [0.1.0] - 2026-11-13
 

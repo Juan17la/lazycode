@@ -87,6 +87,7 @@ type app struct {
 	dockH      int    // The dock's height, once dragged. 0 is the default.
 	dockHidden bool   // The dock is put away, and its tools keep running.
 	floating   []rect // Boxes drawn over everything this frame, with their own background.
+	lines      []rect // Border lines drawn this frame, which joinLines joins where they meet.
 	plugins    pluginState
 	storeApp   storeState
 
