@@ -113,3 +113,9 @@ func CreateRepo(ctx context.Context, dir, name string, private bool) (string, er
 	}
 	return run(ctx, dir, CreateArgs(name, private)...)
 }
+
+// CreatePR opens a pull request for branch, already pushed, titled and described from its commits.
+// It returns the pull request's address.
+func CreatePR(ctx context.Context, dir, branch string) (string, error) {
+	return run(ctx, dir, "pr", "create", "--fill", "--head", branch)
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -156,4 +157,49 @@ func TestChatChanges(t *testing.T) {
 	}
 	u.sendLine("next") // The tool is told with the next message.
 	u.wait("echo: (I undid your edits from turn 1")
+}
+
+func TestParallelThreads(t *testing.T) {
+	gitEnv(t)
+	u := withTool(t, "claude", map[string]string{"a.txt": "a\n"})
+	u.git("init", "-q")
+	u.git("add", ".")
+	u.git("commit", "-q", "-m", "first")
+	u.alt('a')
+	u.press("w") // A thread in its own worktree, on a new branch.
+	u.wait("Start in a new worktree")
+	u.press("Claude Code")
+	u.key(tcell.KeyEnter)
+	u.wait("Branch for the worktree:")
+	u.key(tcell.KeyEnter)
+	u.wait("⎇ lazycode/claude-code-1")
+	u.wait("Ask, @ for a file")
+	wt := filepath.Join(filepath.Dir(u.dir), filepath.Base(u.dir)+".worktrees", "lazycode-claude-code-1")
+	if _, err := os.Stat(filepath.Join(wt, "a.txt")); err != nil {
+		t.Fatal("no worktree:", err)
+	}
+
+	u.alt('t') // The thread's terminal, in its folder.
+	u.wait("Terminal · ")
+	u.sendLine("pwd")
+	u.wait(filepath.Base(wt))
+	u.alt('t')
+	u.waitGone("Terminal · ")
+
+	if err := os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u.clickOn("◆")
+	u.clickOn("Commit Thread…")
+	u.wait("Commit everything changed in")
+	u.sendLine("thread work")
+	u.wait("Committed.")
+	u.clickOn("◆")
+	u.clickOn("Merge Thread Back")
+	u.wait("Merge lazycode/claude-code-1 into")
+	u.press("y")
+	u.wait("Merged lazycode/claude-code-1")
+	if _, err := os.Stat(filepath.Join(u.dir, "b.txt")); err != nil {
+		t.Fatal("not merged back:", err)
+	}
 }

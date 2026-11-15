@@ -319,6 +319,7 @@ func (a *app) tab() *tabItem { return a.dir().focus.current() }
 func (a *app) closeAllTabs() {
 	for _, e := range a.sessions.entries {
 		e.stopChat()
+		e.closeDrawer()
 	}
 	var wg sync.WaitGroup
 	for _, st := range a.dirs {
@@ -488,6 +489,10 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 		return
 	}
 	if !a.tabFocused && !a.chord && a.handlePanelKey(ev) { // A chord's second key is the keymap's.
+		return
+	}
+	if a.drawerFocused() {
+		a.drawerKey(ev)
 		return
 	}
 	if a.tabFocused && a.curChat() != nil {

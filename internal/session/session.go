@@ -105,12 +105,15 @@ type Session struct {
 	Pinned  bool   `json:"pinned,omitempty"` // Listed first.
 	Past    bool   `json:"past,omitempty"`   // Found in History, so the ID is the tool's own and resumes.
 	// A native chat's (O3), kept for when it starts again.
-	Mode     string    `json:"mode,omitempty"`
-	Model    string    `json:"model,omitempty"`
-	Effort   string    `json:"effort,omitempty"`
-	Terminal bool      `json:"terminal,omitempty"` // Opened in the tool's own screen instead of as a chat.
-	Created  time.Time `json:"created,omitzero"`   // Orders the AI tree, newest first.
-	Used     time.Time `json:"used,omitzero"`      // AI mode comes back to the last one used.
+	Mode     string `json:"mode,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Terminal bool   `json:"terminal,omitempty"` // Opened in the tool's own screen instead of as a chat.
+	// O5: a thread in its own worktree has its branch, and the folder it was made from, which it's listed under.
+	Worktree string    `json:"worktree,omitempty"`
+	Base     string    `json:"base,omitempty"`
+	Created  time.Time `json:"created,omitzero"` // Orders the AI tree, newest first.
+	Used     time.Time `json:"used,omitzero"`    // AI mode comes back to the last one used.
 }
 
 // Status is what a session is doing (doc 10).

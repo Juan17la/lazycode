@@ -484,6 +484,9 @@ func (a *app) suggestFor(c *chat) {
 		if c.files == nil {
 			c.files = []string{}
 			dir := a.dirPath()
+			if e := a.sessions.cur; e != nil && e.chat == c {
+				dir = e.Dir // A worktree's own files.
+			}
 			go func() {
 				files, _ := search.Files(context.Background(), dir)
 				a.post(func() { c.files = files; a.suggestFor(c) })
@@ -718,7 +721,7 @@ func (a *app) markdown(it *chatItem, who string, width int) []chatLine {
 func (a *app) drawChat(e *sessionEntry, r rect) {
 	c := e.chat
 	maxX := r.x + r.w
-	focused := a.tabFocused
+	focused := a.tabFocused && !a.drawerFocused()
 	// Bottom up: the line about the thread, the composer, then what's above it.
 	status := r.y + r.h - 1
 	inputLines := wrapText(strings.ReplaceAll(string(c.input), "\n", " ⏎ "), max(1, r.w-4))
@@ -746,6 +749,11 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 			style = a.th.active
 		}
 		a.put(r.x+1, top+i, maxX, s, style)
+	}
+
+	if dh := e.drawerHeight(top - r.y); dh > 0 { // The terminal drawer, above the composer.
+		top -= dh
+		a.drawDrawer(e, rect{r.x, top, r.w, dh})
 	}
 
 	// The chat.
@@ -802,7 +810,7 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 	if len(c.input) == 0 {
 		a.put(r.x+3, composer, maxX, pick(c.pendingApproval() != nil, "y allows, a always, n denies", "Ask, @ for a file, / for a command"), a.th.muted)
 	}
-	a.hits = append(a.hits, hit{area: rect{r.x, composer - 1, r.w, len(inputLines) + 1}, click: func(int, int, tcell.ModMask) { a.tabFocused = true }})
+	a.hits = append(a.hits, hit{area: rect{r.x, composer - 1, r.w, len(inputLines) + 1}, click: func(int, int, tcell.ModMask) { a.tabFocused, a.sessions.inDrawer = true, false }})
 	if focused && a.overlayFree() {
 		before := strings.ReplaceAll(string(c.input[:c.cursor]), "\n", " ⏎ ")
 		w := runewidth.StringWidth(before)
