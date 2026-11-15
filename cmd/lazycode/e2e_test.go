@@ -199,9 +199,10 @@ path = %q
 	if runtime.GOOS != "windows" {
 		d.key(tcell.KeyHome, 0)
 		d.wait("Ln 1, Col 1")
-		// 35 columns of tree and divider, then 3 of line numbers, so this is column 2.
-		d.tab.Mouse(40, 2, false, false, true)
-		d.tab.Mouse(40, 2, false, false, false)
+		// 35 columns of tree and divider, then 3 of line numbers, so this is column 2. Row 3 is the
+		// first line, under the menu bar, its rule and the tabs.
+		d.tab.Mouse(40, 3, false, false, true)
+		d.tab.Mouse(40, 3, false, false, false)
 		d.wait("Ln 1, Col 3")
 	}
 	d.key(tcell.KeyCtrlBackslash, tcell.ModCtrl)
