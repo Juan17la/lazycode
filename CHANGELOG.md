@@ -4,6 +4,18 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Added
+
+- **Orchestrator** (Alt+A, or ◆ at the left of the menu bar): the whole window switches between Code, the editor with no AI in it, and Orchestrator, for AI threads. Each mode keeps where you were.
+- **History**: the past sessions of Claude Code, Codex and OpenCode, from every project. Read one, resume it, fork it (F), pin it (P), rename it (F2), archive it (Delete) or search everything (/). The tools' own files are never written.
+- **Native chat** for Claude Code threads: highlighted answers, folded tool calls, approvals and Claude's questions in the chat, a composer with @ files, / commands, history and a queue, Esc twice to interrupt, model, effort and permission mode, and the context and cost. Open in Terminal shows the same chat in the tool's own screen.
+- **Changes and review**: the files a chat's edits changed and the agent's todo list in the sidebar, each file's diff in the main area by turn, comments on a diff line sent to the agent, and Undo Turn.
+- **Parallel agents**: threads in their own worktree and branch (W), commit, merge back and open a pull request from the ◆ menu, and a terminal per thread in a drawer (Alt+T).
+
+### Changed
+
+- AI tabs and the AI view moved from Code to Orchestrator. Alt+A switches modes instead of AI mode.
+
 ## [0.1.0] - 2026-11-13
 
 The first release. LazyCode is a code editor that runs in your terminal, made for writing code next to AI tools. Install it with one command:
