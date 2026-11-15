@@ -107,9 +107,9 @@ func TestArrowsStopOnTerminalAndGoOnToGit(t *testing.T) {
 	for range 5 { // Project, Edit, View, Go, Terminal.
 		u.key(tcell.KeyRight)
 	}
-	u.wait("Running here")
+	u.wait("Running Here…")
 	u.key(tcell.KeyRight) // From the window, on to Git.
 	u.wait("Show Changes")
 	u.key(tcell.KeyLeft)
-	u.wait("Running here")
+	u.wait("Running Here…")
 }

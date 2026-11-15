@@ -205,7 +205,9 @@ func init() {
 			{label: "Run This Folder", action: "run.play"},
 			{},
 			{label: "Show or Hide Dock", action: "view.terminal"},
-		}, (*app).openTerminalHub},
+			{},
+			{label: "Running Here…", do: (*app).openTerminalHub},
+		}, nil},
 		{"Git", []menuItem{
 			{label: "Show Changes", action: "view.git"},
 			{label: "Commit…", do: gitThen((*app).gitCommit)},
@@ -226,10 +228,11 @@ func init() {
 			{label: "All Commands…", do: (*app).openCommandList},
 			{},
 			{label: "Documentation and Support…", do: (*app).openLinks},
+			{label: "Tips…", do: (*app).openTips},
 			{},
 			{label: "Install Latest Version", command: "update"},
 			{label: "About LazyCode…", do: (*app).openAbout},
-		}, (*app).openHelpHub},
+		}, nil},
 	}
 }
 
@@ -479,9 +482,6 @@ func (a *app) drawMenu(w, h int) {
 
 const hubHint = "↑↓ move   1-9 pick   Enter choose   Del remove   Esc close"
 
-// barHint is the same for the windows that sit in the menu bar, where Left and Right go on along it.
-const barHint = "↑↓ move   ←→ menus   Enter choose   Del remove   Esc close"
-
 // itemRows shows menu items in a window. Separators have no place in a list under a header.
 func (a *app) itemRows(items []menuItem) []modalRow {
 	var rows []modalRow
@@ -558,8 +558,8 @@ func (a *app) openDirHub(items []menuItem) {
 }
 
 // openTerminalHub lists the terminals and AI sessions running here, each with its way out.
-func (a *app) openTerminalHub(items []menuItem) {
-	a.openModal(&modal{title: "❯ Terminals and AI sessions", hint: barHint, width: 72, compact: true, build: func() []modalRow {
+func (a *app) openTerminalHub() {
+	a.openModal(&modal{title: "❯ Terminals and AI sessions", hint: "↑↓ move   Enter go to it   Del close it   Esc close", width: 72, compact: true, build: func() []modalRow {
 		st := a.dir()
 		rows := []modalRow{{label: "Running here", header: true}}
 		for _, p := range st.panes() {
@@ -585,21 +585,22 @@ func (a *app) openTerminalHub(items []menuItem) {
 		if len(rows) == 1 {
 			rows = append(rows, modalRow{label: "Nothing yet"})
 		}
-		return append(append(rows, modalRow{label: "Actions", header: true}), a.itemRows(items)...)
+		return rows
 	}})
 }
 
-func (a *app) openHelpHub(items []menuItem) {
-	a.openModal(&modal{title: "? Help", hint: "↑↓ move   ←→ menus   Enter choose   Esc close", width: 72, compact: true, build: func() []modalRow {
-		rows := append([]modalRow{{label: "Get help", header: true}}, a.itemRows(items)...)
-		return append(rows,
-			modalRow{label: "Good to know", header: true},
-			modalRow{label: "Drag selects text. Double click takes a word, triple a line."},
-			modalRow{label: "In a terminal, dragging copies what you select."},
-			modalRow{label: "Close a tab: its ×, the middle button, or " + a.keyFor("tab.close") + "."},
-			modalRow{label: "Leave a terminal: click elsewhere, or Ctrl+Space, which goes back in too."},
-			modalRow{label: a.keyFor("project.switch") + " and " + a.keyFor("directory.switch") + " switch project and folder, even from a terminal."},
-			modalRow{label: "The right button opens a menu on tabs, files and code."})
+// openTips is Help's Tips: what's handy to know, and not in any menu.
+func (a *app) openTips() {
+	a.openModal(&modal{title: "? Tips", hint: "Esc close", width: 72, compact: true, build: func() []modalRow {
+		return []modalRow{
+			{label: "Good to know", header: true},
+			{label: "Drag selects text. Double click takes a word, triple a line."},
+			{label: "In a terminal, dragging copies what you select."},
+			{label: "Close a tab: its ×, the middle button, or " + a.keyFor("tab.close") + "."},
+			{label: "Leave a terminal: click elsewhere, or Ctrl+Space, which goes back in too."},
+			{label: a.keyFor("project.switch") + " and " + a.keyFor("directory.switch") + " switch project and folder, even from a terminal."},
+			{label: "The right button opens a menu on tabs, files and code."},
+		}
 	}})
 }
 

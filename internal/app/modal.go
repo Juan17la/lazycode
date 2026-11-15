@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Juan17la/lazycode/internal/config"
@@ -36,6 +37,14 @@ type modal struct {
 	capture   func(ev *tcell.EventKey) // Takes every key, to learn a new shortcut.
 	submit    func()                   // What Enter does in a text field.
 	closed    func()                   // Runs if it's dismissed, to undo a preview.
+	buttons   []modalButton            // A row of them under the title, each with its letter.
+}
+
+// modalButton is one of a window's buttons, run by its letter or a click. The first is the main one.
+type modalButton struct {
+	label string
+	key   rune // A letter of label, or 0 for one Esc runs.
+	run   func()
 }
 
 type modalRow struct {
@@ -46,6 +55,7 @@ type modalRow struct {
 	header   bool
 	hotkey   rune    // A digit that picks the row when nothing has been typed.
 	input    *string // A text field.
+	prefix   string  // Before the label and quieter, such as a tree's lines.
 	swatches []tcell.Color
 	run      func()          // Enter or a click.
 	change   func(delta int) // Left and Right, and Space.
@@ -179,6 +189,10 @@ func (a *app) handleModalKey(ev *tcell.EventKey) {
 		if ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) != 0 {
 			return
 		}
+		if b := buttonFor(m, ev.Rune()); b != nil && row.input == nil {
+			b.run()
+			return
+		}
 		switch {
 		case row.input != nil:
 			*row.input += string(ev.Rune())
@@ -194,6 +208,15 @@ func (a *app) handleModalKey(ev *tcell.EventKey) {
 			m.settle(m.rows(), 1)
 		}
 	}
+}
+
+func buttonFor(m *modal, r rune) *modalButton {
+	for i, b := range m.buttons {
+		if b.key != 0 && b.key == unicode.ToLower(r) {
+			return &m.buttons[i]
+		}
+	}
+	return nil
 }
 
 func hotRow(rows []modalRow, r rune) *modalRow {
@@ -294,6 +317,12 @@ func (a *app) drawModals(w, h int) {
 			extra++ // The rule under the filter.
 		}
 	}
+	if len(m.buttons) > 0 {
+		extra++
+		if roomy {
+			extra++ // The rule under them.
+		}
+	}
 	gap := 1
 	if m.compact {
 		gap = 0
@@ -325,6 +354,14 @@ func (a *app) drawModals(w, h int) {
 	y := y0 + 1
 	if roomy {
 		y++
+	}
+	if len(m.buttons) > 0 {
+		a.drawButtons(m, x0+2, y, maxX)
+		y++
+		if roomy {
+			a.modalRule(x0, y, bw)
+			y++
+		}
 	}
 	if m.filtered {
 		end := a.put(x0+2, y, maxX, "❯ ", a.th.icon["cyan"])
@@ -374,6 +411,26 @@ func (a *app) drawModals(w, h int) {
 		a.put(x0+bw-2-runewidth.StringWidth(more), bottom, x0+bw-1, more, a.th.accent)
 	}
 	a.put(x0+2, y0+bh-2, maxX, m.hint, a.th.muted)
+}
+
+// drawButtons draws a window's buttons in a row, as [s Select]: its letter, then what it does.
+func (a *app) drawButtons(m *modal, x, y, maxX int) {
+	for i, b := range m.buttons {
+		start := x
+		label := b.label
+		x = a.put(x, y, maxX, "[", a.th.muted)
+		if b.key != 0 {
+			x = a.put(x, y, maxX, string(b.key), a.th.accent.Underline(true))
+			x = a.put(x, y, maxX, " ", a.th.primary)
+		} else {
+			x = a.put(x, y, maxX, "Esc ", a.th.accent)
+		}
+		x = a.put(x, y, maxX, label, pick(i == 0, a.th.accent, a.th.primary))
+		x = a.put(x, y, maxX, "]", a.th.muted)
+		run := b.run
+		a.hits = append(a.hits, hit{area: rect{start, y, x - start, 1}, click: func(int, int, tcell.ModMask) { run() }})
+		x += 2
+	}
 }
 
 func (a *app) drawModalRow(m *modal, row modalRow, i int, r rect) {
@@ -427,6 +484,9 @@ func (a *app) drawModalRow(m *modal, row modalRow, i int, r rect) {
 	if row.remove != nil {
 		maxX -= 3
 		a.put(maxX, y, maxX+3, " × ", a.th.err)
+	}
+	if row.prefix != "" {
+		x = a.put(x, y, maxX, row.prefix, pick(selected, a.th.active, a.th.muted))
 	}
 	if row.hotkey != 0 {
 		hotStyle := a.th.muted
@@ -873,19 +933,24 @@ func (a *app) resolvePath(path string) string {
 	return path
 }
 
-// openFolderBrowser walks the disk from start, listing only folders. done gets the folder chosen.
+// openFolderBrowser shows the folders under start as a tree, with its buttons in a row above it.
+// done gets the folder chosen.
 func (a *app) openFolderBrowser(title, confirm, start string, done func(path string)) {
 	var m *modal
-	var dir string
-	var folders []string
+	root := filepath.Clean(start)
+	open := map[string]bool{}
+	kids := map[string][]string{} // Read when a folder is first opened, so drawing doesn't touch the disk.
 	showHidden := false
-	load := func(path string) bool {
+	read := func(path string) bool {
+		if _, ok := kids[path]; ok {
+			return true
+		}
 		entries, err := os.ReadDir(path)
 		if err != nil {
 			a.message = "Can't open " + filepath.Base(path) + ": " + err.Error()
 			return false
 		}
-		dir, folders = path, nil
+		var list []string
 		for _, entry := range entries {
 			isDir := entry.IsDir()
 			if entry.Type()&os.ModeSymlink != 0 {
@@ -893,68 +958,127 @@ func (a *app) openFolderBrowser(title, confirm, start string, done func(path str
 				isDir = err == nil && info.IsDir()
 			}
 			if isDir {
-				folders = append(folders, entry.Name())
+				list = append(list, entry.Name())
 			}
 		}
-		if m != nil {
-			m.filter, m.sel, m.top = "", 0, 0
-			m.settle(m.rows(), 1)
-		}
+		kids[path] = list
 		return true
 	}
 	// The folder to start from may have gone, as a missing project directory does.
-	for path := filepath.Clean(start); !load(path); path = filepath.Dir(path) {
-		if filepath.Dir(path) == path {
+	for !read(root) {
+		if filepath.Dir(root) == root {
 			return
 		}
+		root = filepath.Dir(root)
 	}
 	a.message = ""
-	up := func() {
-		if parent := filepath.Dir(dir); parent != dir {
-			load(parent)
+	open[root] = true
+	var paths []string // Each row's folder, as last built.
+	selectPath := func(path string) {
+		if i := slices.Index(paths, path); i >= 0 {
+			m.sel = i
 		}
 	}
-	arrows := func(enter func()) func(int) {
-		return func(delta int) {
-			if delta < 0 {
-				up()
-			} else if enter != nil {
-				enter()
-			}
+	reroot := func(path string) {
+		if !read(path) {
+			return
+		}
+		root, open[path] = path, true
+		m.sel, m.top = 0, 0
+	}
+	up := func() { // Leave the folder at the top for the one it's in, still showing where it was.
+		if parent := filepath.Dir(root); parent != root && read(parent) {
+			old := root
+			reroot(parent)
+			m.rows()
+			selectPath(old)
+		}
+	}
+	shown := func(path string) []string { // The folders in path that the tree lists.
+		return slices.DeleteFunc(slices.Clone(kids[path]), func(k string) bool { return !showHidden && strings.HasPrefix(k, ".") })
+	}
+	toggle := func(path string) {
+		if open[path] {
+			delete(open, path)
+		} else if read(path) {
+			open[path] = true
 		}
 	}
 	typePath := func() {
-		text := dir + string(filepath.Separator)
+		text := root + string(filepath.Separator)
 		a.openModal(&modal{title: "Go to a folder", hint: "Enter go   Esc back", width: 72, submit: func() {
-			if load(filepath.Clean(a.resolvePath(text))) {
+			if path := filepath.Clean(a.resolvePath(text)); read(path) {
 				a.closeModal(false)
+				reroot(path)
 			}
 		}, build: func() []modalRow { return []modalRow{{label: "Path", input: &text}} }})
 	}
-	m = &modal{title: title, hint: "Enter open   ← up   Type to filter   Esc cancel", filtered: true, width: 72, build: func() []modalRow {
-		var rows []modalRow
-		if m.filter == "" { // Typing is looking for a folder, so the path and actions step aside.
-			chosen := dir
-			toggle := func() { showHidden = !showHidden }
-			rows = append(rows, modalRow{label: dir, header: true}, modalRow{label: "✓ " + confirm, run: func() {
+	chosen := func() string {
+		if m.sel < len(paths) {
+			return paths[m.sel]
+		}
+		return root
+	}
+	m = &modal{title: title, width: 72, compact: true,
+		hint: "↑↓ move   → open   ← close or up   Enter open or close",
+		buttons: []modalButton{
+			{label: confirm, key: 's', run: func() {
+				path := chosen()
 				a.closeModal(false)
-				done(chosen)
-			}, change: arrows(nil)})
-			if filepath.Dir(dir) != dir {
-				rows = append(rows, modalRow{label: "↑ Parent folder", run: up, change: arrows(up)})
+				done(path)
+			}},
+			{label: "Parent", key: 'u', run: up},
+			{label: "Path…", key: 'p', run: typePath},
+			{label: "Hidden", key: 'h', run: func() { showHidden = !showHidden }},
+			{label: "Cancel", run: func() { a.closeModal(true) }},
+		},
+		build: func() []modalRow {
+			paths = paths[:0]
+			var rows []modalRow
+			var add func(path, lines string, last bool, depth int)
+			add = func(path, lines string, last bool, depth int) {
+				prefix := ""
+				if depth > 0 {
+					prefix = lines + either(last, "└─ ", "├─ ")
+				}
+				name := filepath.Base(path)
+				if depth == 0 {
+					name = project.Collapse(path)
+				}
+				p := path
+				rows = append(rows, modalRow{prefix: prefix, label: either(open[path], "▾ ", "▸ ") + name,
+					run: func() { toggle(p) },
+					change: func(delta int) {
+						switch {
+						case delta > 0 && !open[p]:
+							toggle(p)
+						case delta > 0 && len(shown(p)) > 0:
+							selectPath(filepath.Join(p, shown(p)[0]))
+						case open[p] && p != root:
+							toggle(p)
+						case p == root:
+							up()
+						default:
+							selectPath(filepath.Dir(p))
+						}
+					}})
+				paths = append(paths, path)
+				if !open[path] {
+					return
+				}
+				if depth > 0 {
+					lines += either(last, "   ", "│  ")
+				}
+				list := shown(path)
+				for i, k := range list {
+					add(filepath.Join(path, k), lines, i == len(list)-1, depth+1)
+				}
 			}
-			rows = append(rows,
-				modalRow{label: "✎ Type a path…", run: typePath, change: arrows(typePath)},
-				modalRow{label: "◌ Hidden folders", value: map[bool]string{true: "shown", false: "hidden"}[showHidden], run: toggle, change: arrows(toggle)})
-		}
-		for _, name := range folders {
-			if !showHidden && strings.HasPrefix(name, ".") {
-				continue
+			add(root, "", true, 0)
+			if len(rows) == 1 {
+				rows = append(rows, modalRow{label: "No folders in here"})
 			}
-			open := func() { load(filepath.Join(dir, name)) }
-			rows = append(rows, modalRow{label: "▸ " + name, run: open, change: arrows(open)})
-		}
-		return rows
-	}}
+			return rows
+		}}
 	a.openModal(m)
 }

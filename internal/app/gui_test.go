@@ -136,7 +136,7 @@ func TestNewProjectAndAddDirectoryForms(t *testing.T) {
 
 	u.post(tcell.NewEventKey(tcell.KeyRune, 'F', tcell.ModAlt))
 	u.wait("Add a folder")
-	u.clickOn("Type a path")
+	u.clickOn("Path…")
 	u.wait("Go to a folder")
 	for range 200 {
 		u.key(tcell.KeyBackspace2)
@@ -144,7 +144,7 @@ func TestNewProjectAndAddDirectoryForms(t *testing.T) {
 	u.press(other)
 	u.key(tcell.KeyEnter)
 	u.wait("Add this folder")
-	u.key(tcell.KeyEnter)
+	u.press("s")
 	u.wait("Added " + filepath.Base(other))
 }
 
@@ -162,21 +162,20 @@ func TestOpenAnyFolderFromOutsideAProject(t *testing.T) {
 	u.wait("Open Folder")
 	u.clickOn("Open Folder")
 	u.wait("Open this folder")
-	u.press("sub")
-	u.wait("▸ sub")
-	u.key(tcell.KeyEnter) // Enter goes in, and lands on the row that chooses it.
-	u.wait("▸ inner")
+	u.wait("└─ ▸ sub") // The tree starts open on the folder it's in.
+	u.key(tcell.KeyDown)
+	u.key(tcell.KeyRight) // Right opens a folder in place.
+	u.wait("└─ ▸ inner")
 	if strings.Contains(u.text(), ".secret") {
 		t.Fatal("hidden folders should stay out of the list until asked for")
 	}
-	u.clickOn("Hidden folders")
+	u.clickOn("Hidden")
 	u.wait(".secret")
-	u.key(tcell.KeyLeft) // Up, and back in again.
+	u.press("h")
 	u.waitGone(".secret")
-	u.press("sub")
-	u.key(tcell.KeyEnter)
-	u.wait("▸ inner")
-	u.key(tcell.KeyEnter)
+	u.key(tcell.KeyLeft) // Left closes it again, and S chooses the folder selected.
+	u.waitGone("inner")
+	u.press("s")
 	u.waitGone("Open this folder")
 	u.wait("› sub")
 	u.post(tcell.NewEventKey(tcell.KeyRune, 'd', tcell.ModAlt))
@@ -429,7 +428,7 @@ func TestBarHasTheModeAndEightMenus(t *testing.T) {
 func TestHubsOpenFromTheBar(t *testing.T) {
 	u := start(t, map[string]string{"a.txt": "one\n"})
 	u.wait("a.txt")
-	for name, inside := range map[string]string{"Terminal": "Running here", "Help": "Good to know"} {
+	for name, inside := range map[string]string{"Terminal": "Running Here…", "Help": "Tips…"} {
 		x, y := u.find(name)
 		u.click(x, y)
 		u.wait(inside)
@@ -486,6 +485,7 @@ func TestTerminalHubClosesARow(t *testing.T) {
 	u.key(tcell.KeyCtrlBackslash)
 	x, y := u.find("Term")
 	u.click(x, y)
+	u.clickOn("Running Here…")
 	u.wait("Running here")
 	x, y = u.find("terminal × ")
 	u.click(x+len("terminal "), y)
