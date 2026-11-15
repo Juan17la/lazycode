@@ -128,16 +128,7 @@ func (a *app) startChat(e *sessionEntry, h session.Harness, from string) bool {
 	c := &chat{mode: either(e.Mode == "", "default", e.Mode), model: e.Model, effort: e.Effort}
 	if path := claudeSaved(e.ID); path != "" && from == "" {
 		if turns, err := session.Read(session.Past{Harness: e.Harness, Path: path}); err == nil {
-			for _, t := range turns {
-				switch t.Role {
-				case "user":
-					c.items = append(c.items, &chatItem{kind: ciUser, text: t.Text})
-				case "assistant":
-					c.items = append(c.items, &chatItem{kind: ciText, text: t.Text})
-				default:
-					c.items = append(c.items, &chatItem{kind: ciTool, tool: t.Text, done: true})
-				}
-			}
+			c.items = itemsOf(turns)
 		}
 	}
 	e.chat = c
@@ -605,47 +596,86 @@ func (a *app) toggleTerminal() {
 
 // Drawing.
 
-// chatLine is one screen line of the chat.
+// chatLine is one screen line of the chat. A message starts with a mark in the gutter: ❯ for the user's,
+// ● for the tool's answers. The user's messages sit on their own shade, so each turn starts plainly.
 type chatLine struct {
-	who     string
-	text    string
-	style   tcell.Style
-	classes []syntax.Class // Per rune, for code.
-	click   func()
+	mark       string
+	markStyle  tcell.Style
+	text       string
+	style      tcell.Style
+	classes    []syntax.Class // Per rune, for code.
+	right      string         // Kept to the right edge, such as a tool's ✓.
+	rightStyle tcell.Style
+	band       bool // One of the user's messages.
+	click      func()
 }
 
-func (a *app) chatLines(e *sessionEntry, width int) []chatLine {
-	c := e.chat
-	var out []chatLine
-	add := func(who, text string, style tcell.Style) {
-		for i, line := range wrapText(text, width) {
-			out = append(out, chatLine{who: pick(i == 0, who, ""), text: line, style: style})
+// chatGutter is the columns before a chat line's text: a space, the mark, a space.
+const chatGutter = 3
+
+// itemsOf makes a saved session's turns into a chat's items.
+func itemsOf(turns []session.Turn) []*chatItem {
+	var items []*chatItem
+	for _, t := range turns {
+		switch t.Role {
+		case "user":
+			items = append(items, &chatItem{kind: ciUser, text: t.Text})
+		case "assistant":
+			items = append(items, &chatItem{kind: ciText, text: t.Text})
+		default:
+			items = append(items, &chatItem{kind: ciTool, tool: t.Text, done: true})
 		}
 	}
-	tool := strings.ToLower(strings.Fields(e.Harness)[0])
-	for _, it := range c.items {
+	return items
+}
+
+// chatLines lays a chat out at width columns of text. Tool calls in a row stay together, and a blank
+// line sets apart everything else.
+func (a *app) chatLines(e *sessionEntry, c *chat, tool string, width int) []chatLine {
+	var out []chatLine
+	add := func(mark, text string, style tcell.Style) {
+		for i, line := range wrapText(text, width) {
+			out = append(out, chatLine{mark: pick(i == 0, mark, ""), markStyle: a.th.accent, text: line, style: style})
+		}
+	}
+	quiet := func(it *chatItem) bool { // A step of the work, not a message.
+		return it.kind == ciTool || it.kind == ciThinking || (it.kind == ciApproval && it.answer != "")
+	}
+	for n, it := range c.items {
+		if n > 0 && !(quiet(it) && quiet(c.items[n-1])) {
+			out = append(out, chatLine{})
+		}
 		switch it.kind {
 		case ciUser:
-			for i, line := range strings.Split(it.text, "\n") {
-				add(pick(i == 0, "you", ""), line, a.th.primary)
+			for i, para := range strings.Split(it.text, "\n") {
+				for j, line := range wrapText(para, width-1) {
+					out = append(out, chatLine{mark: pick(i == 0 && j == 0, "❯", ""), markStyle: a.th.success, text: line, style: a.th.primary, band: true})
+				}
 			}
 		case ciText:
-			out = append(out, a.markdown(it, tool, width)...)
+			out = append(out, a.markdown(it, width)...)
 		case ciThinking:
-			out = append(out, chatLine{who: "", text: "∴ Thought", style: a.th.muted})
+			out = append(out, chatLine{text: "∴ Thought", style: a.th.muted.Italic(true)})
 		case ciTool:
-			mark := pick(it.done, pick(it.failed, "✗", "✓"), "…")
+			mark, markStyle := "…", a.th.accent
+			if it.done {
+				mark, markStyle = pick(it.failed, "✗", "✓"), pick(it.failed, a.th.err, a.th.icon["green"])
+			}
 			it := it
-			out = append(out, chatLine{text: pick(it.open || c.expandAll, "▾ ", "▸ ") + it.tool + "  " + oneLine(it.input) + "  " + mark,
-				style: pick(it.failed, a.th.err, a.th.muted), click: func() { it.open = !it.open }})
+			text := pick(it.open || c.expandAll, "▾ ", "▸ ") + it.tool
+			if in := oneLine(it.input); in != "" {
+				text += "  " + in
+			}
+			out = append(out, chatLine{text: text, style: pick(it.failed, a.th.err, a.th.muted), right: mark, rightStyle: markStyle,
+				click: func() { it.open = !it.open }})
 			if (it.open || c.expandAll) && it.result != "" {
 				lines := strings.Split(it.result, "\n")
 				for i, line := range lines {
 					if i == 20 {
-						out = append(out, chatLine{text: fmt.Sprintf("    … %d more lines", len(lines)-20), style: a.th.muted})
+						out = append(out, chatLine{text: fmt.Sprintf("  │ … %d more lines", len(lines)-20), style: a.th.muted})
 						break
 					}
-					out = append(out, chatLine{text: "    " + line, style: a.th.muted})
+					out = append(out, chatLine{text: "  │ " + line, style: a.th.muted})
 				}
 			}
 		case ciApproval:
@@ -654,32 +684,36 @@ func (a *app) chatLines(e *sessionEntry, width int) []chatLine {
 				if it.questions != nil {
 					what = oneLine(it.questions[0].text)
 				}
-				out = append(out, chatLine{text: "◆ " + what + "  " + it.answer, style: a.th.muted})
+				out = append(out, chatLine{text: "◆ " + what, style: a.th.muted, right: it.answer, rightStyle: a.th.muted})
 				continue
 			}
 			if it.questions != nil {
 				out = append(out, a.questionLines(e, it, width)...)
 				break
 			}
-			add("", "◆ "+it.tool+" asks to run: "+it.input, a.th.success)
+			add("", "◆ "+it.tool+" asks to run: "+it.input, a.th.icon["yellow"].Bold(true))
 			out = append(out, chatLine{text: "[y] Allow once   [a] Always   [n] Deny", style: a.th.accent})
 		case ciNote:
 			add("", it.text, a.th.muted)
 		case ciError:
-			add("", it.text, a.th.err)
+			add("✗", it.text, a.th.err)
 		}
-		out = append(out, chatLine{})
 	}
 	if c.live != "" {
+		if len(out) > 0 {
+			out = append(out, chatLine{})
+		}
 		for i, line := range strings.Split(c.live, "\n") {
-			add(pick(i == 0, tool, ""), line, a.th.primary)
+			for j, part := range wrapText(line, width) {
+				out = append(out, chatLine{mark: pick(i == 0 && j == 0, "●", ""), markStyle: a.th.accent, text: part, style: a.th.primary})
+			}
 		}
 	}
 	return out
 }
 
 // markdown draws an answer: headings stand out, and fenced code is highlighted by its language.
-func (a *app) markdown(it *chatItem, who string, width int) []chatLine {
+func (a *app) markdown(it *chatItem, width int) []chatLine {
 	lines := strings.Split(it.text, "\n")
 	if it.code == nil {
 		it.code = make([][]syntax.Class, len(lines))
@@ -717,21 +751,23 @@ func (a *app) markdown(it *chatItem, who string, width int) []chatLine {
 	inCode := false
 	first := true
 	for i, line := range lines {
-		who := pick(first, who, "")
-		first = false
+		at := len(out)
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(trimmed, "```"):
 			inCode = !inCode
-			out = append(out, chatLine{who: who, text: line, style: a.th.muted})
+			out = append(out, chatLine{text: line, style: a.th.muted})
 		case inCode:
-			out = append(out, chatLine{who: who, text: line, style: a.th.str, classes: it.code[i]})
+			out = append(out, chatLine{text: line, style: a.th.str, classes: it.code[i]})
 		case strings.HasPrefix(trimmed, "#"):
-			out = append(out, chatLine{who: who, text: strings.TrimLeft(trimmed, "# "), style: a.th.accent})
+			out = append(out, chatLine{text: strings.TrimLeft(trimmed, "# "), style: a.th.accent})
 		default:
-			for j, part := range wrapText(line, width) {
-				out = append(out, chatLine{who: pick(j == 0, who, ""), text: part, style: a.th.primary})
+			for _, part := range wrapText(line, width) {
+				out = append(out, chatLine{text: part, style: a.th.primary})
 			}
+		}
+		if first && len(out) > at {
+			out[at].mark, out[at].markStyle, first = "●", a.th.accent, false
 		}
 	}
 	return out
@@ -744,7 +780,7 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 	focused := a.tabFocused && !a.drawerFocused()
 	// Bottom up: the line about the thread, the composer, then what's above it.
 	status := r.y + r.h - 1
-	inputLines := wrapText(strings.ReplaceAll(string(c.input), "\n", " ⏎ "), max(1, r.w-4))
+	inputLines := wrapText(strings.ReplaceAll(string(c.input), "\n", " ⏎ "), max(1, r.w-chatGutter-1))
 	if len(inputLines) > 6 {
 		inputLines = inputLines[len(inputLines)-6:]
 	}
@@ -764,11 +800,11 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 	}
 	top := composer - 1 - len(above)
 	for i, s := range above {
-		style := a.th.muted
+		style := pick(c.busy && i == len(above)-1, a.th.accent, a.th.muted)
 		if len(c.suggest) > 0 && i == c.suggestAt {
 			style = a.th.active
 		}
-		a.put(r.x+1, top+i, maxX, s, style)
+		a.put(r.x+chatGutter, top+i, maxX, s, style)
 	}
 
 	if dh := e.drawerHeight(top - r.y); dh > 0 { // The terminal drawer, above the composer.
@@ -776,21 +812,110 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 		a.drawDrawer(e, rect{r.x, top, r.w, dh})
 	}
 
-	// The chat.
+	// The chat, which follows the end unless scrolled up.
 	area := rect{r.x, r.y, r.w, max(0, top-r.y)}
-	lines := a.chatLines(e, max(10, r.w-11))
+	lines := a.chatLines(e, c, strings.ToLower(strings.Fields(e.Harness)[0]), max(10, r.w-chatGutter-3))
 	c.scroll = max(0, min(c.scroll, len(lines)-area.h))
 	first := max(0, len(lines)-area.h-c.scroll)
+	a.drawChatLines(lines, area, first)
+	a.hits = append(a.hits, hit{area: area, click: func(int, int, tcell.ModMask) {}, wheel: func(delta int) { c.scroll = max(0, c.scroll-3*delta) }})
+	if it := c.pendingApproval(); it != nil { // The buttons, as clicks too.
+		for i, l := range lines[first:min(len(lines), first+area.h)] {
+			if strings.HasPrefix(l.text, "[y] Allow once") {
+				y := area.y + i
+				for _, b := range []struct {
+					x, w          int
+					allow, always bool
+				}{{0, 14, true, false}, {17, 10, true, true}, {30, 8, false, false}} {
+					b := b
+					a.hits = append(a.hits, hit{area: rect{r.x + chatGutter + b.x, y, b.w, 1}, click: func(int, int, tcell.ModMask) { a.answerTool(e, it, b.allow, b.always) }})
+				}
+			}
+		}
+	}
+
+	// The composer.
+	for i, line := range inputLines {
+		a.put(r.x+1, composer+i, r.x+chatGutter, pick(i == 0, "❯", ""), pick(focused, a.th.accent, a.th.muted))
+		a.put(r.x+chatGutter, composer+i, maxX, line, a.th.primary)
+	}
+	if len(c.input) == 0 {
+		a.put(r.x+chatGutter, composer, maxX, composerHint(c), a.th.muted)
+	}
+	a.hits = append(a.hits, hit{area: rect{r.x, composer - 1, r.w, len(inputLines) + 1}, click: func(int, int, tcell.ModMask) { a.tabFocused, a.sessions.inDrawer = true, false }})
+	if focused && a.overlayFree() {
+		before := strings.ReplaceAll(string(c.input[:c.cursor]), "\n", " ⏎ ")
+		w := runewidth.StringWidth(before)
+		width := max(1, r.w-chatGutter-1)
+		row := min(len(inputLines)-1, w/width)
+		a.screen.ShowCursor(r.x+chatGutter+w-row*width, composer+row)
+	}
+	a.drawChatStatus(c, rect{r.x, status, r.w, 1})
+}
+
+// drawChatStatus is the line under the composer: the model on its own, then the mode, effort, how
+// full the context is and the cost, and on the right the keys that change them.
+func (a *app) drawChatStatus(c *chat, r rect) {
+	maxX := r.x + r.w
+	model := " ✻ " + either(c.model == "", "Claude Code", c.model) + " "
+	x := a.put(r.x+1, r.y, maxX, model, a.pill("purple"))
+	a.hits = append(a.hits, hit{area: rect{r.x + 1, r.y, x - r.x - 1, 1}, click: func(int, int, tcell.ModMask) { a.chooseModel() }})
+	modeStyle := map[string]tcell.Style{"acceptEdits": a.th.icon["yellow"], "plan": a.th.icon["cyan"], "bypassPermissions": a.th.icon["red"]}[c.mode]
+	if modeStyle == (tcell.Style{}) {
+		modeStyle = a.th.muted
+	}
+	x = a.put(x+1, r.y, maxX, c.mode, modeStyle)
+	if c.effort != "" {
+		x = a.put(x, r.y, maxX, " · "+c.effort+" effort", a.th.muted)
+	}
+	if c.context > 0 {
+		window := max(c.window, 200000)
+		used := min(100, c.context*100/window)
+		x = a.put(x, r.y, maxX, " · ", a.th.muted)
+		wide := r.w >= 80 // A narrow line keeps the numbers and drops the meter and words.
+		if wide {
+			const cells = 8
+			full := (used*cells + 50) / 100
+			meter := pick(used < 60, a.th.icon["green"], pick(used < 85, a.th.icon["yellow"], a.th.icon["red"]))
+			x = a.put(x, r.y, maxX, strings.Repeat("━", full), meter)
+			x = a.put(x, r.y, maxX, strings.Repeat("─", cells-full)+" ", a.th.muted)
+		}
+		x = a.put(x, r.y, maxX, fmt.Sprintf("%d%% of %s", used, tokens(window))+pick(wide, " context", ""), a.th.muted)
+	}
+	if c.cost > 0 {
+		x = a.put(x, r.y, maxX, fmt.Sprintf(" · $%.2f", c.cost), a.th.muted)
+	}
+	hints := fitHints("Shift+Tab mode   Ctrl+O tool output   ◆ menu: model, effort, undo", maxX-x-4)
+	a.put(maxX-1-runewidth.StringWidth(hints), r.y, maxX, hints, a.th.muted)
+}
+
+// drawChatLines draws chat lines from the one at first, as many as fit in area.
+func (a *app) drawChatLines(lines []chatLine, area rect, first int) {
+	maxX := area.x + area.w
+	band := !a.lowColour()
 	for i := 0; i < area.h && first+i < len(lines); i++ {
 		l := lines[first+i]
 		y := area.y + i
-		a.put(r.x+1, y, r.x+10, l.who, pick(l.who == "you", a.th.success, a.th.accent))
+		on := func(st tcell.Style) tcell.Style { return st }
+		if l.band && band {
+			on = func(st tcell.Style) tcell.Style { return st.Background(a.th.panel) }
+			for x := area.x; x < maxX; x++ {
+				a.screen.SetContent(x, y, ' ', nil, on(a.th.primary))
+			}
+		}
+		a.put(area.x+1, y, area.x+chatGutter, l.mark, on(l.markStyle))
+		textMax := maxX - 1
+		if l.right != "" {
+			rx := maxX - 1 - runewidth.StringWidth(l.right)
+			a.put(rx, y, maxX, l.right, on(l.rightStyle))
+			textMax = rx - 2
+		}
+		x := area.x + chatGutter
 		if l.classes == nil {
-			a.put(r.x+10, y, maxX, l.text, l.style)
+			a.put(x, y, textMax, l.text, on(l.style))
 		} else {
-			x := r.x + 10
 			for j, ch := range []rune(l.text) {
-				if x >= maxX {
+				if x >= textMax {
 					break
 				}
 				style := l.style
@@ -803,56 +928,9 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 		}
 		if l.click != nil {
 			click := l.click
-			a.hits = append(a.hits, hit{area: rect{r.x, y, r.w, 1}, click: func(int, int, tcell.ModMask) { click() }})
+			a.hits = append(a.hits, hit{area: rect{area.x, y, area.w, 1}, click: func(int, int, tcell.ModMask) { click() }})
 		}
 	}
-	a.hits = append(a.hits, hit{area: area, click: func(int, int, tcell.ModMask) {}, wheel: func(delta int) { c.scroll = max(0, c.scroll-3*delta) }})
-	if it := c.pendingApproval(); it != nil { // The buttons, as clicks too.
-		for i, l := range lines[first:min(len(lines), first+area.h)] {
-			if strings.HasPrefix(l.text, "[y] Allow once") {
-				y := area.y + i
-				for _, b := range []struct {
-					x, w          int
-					allow, always bool
-				}{{0, 14, true, false}, {17, 10, true, true}, {30, 8, false, false}} {
-					b := b
-					a.hits = append(a.hits, hit{area: rect{r.x + 10 + b.x, y, b.w, 1}, click: func(int, int, tcell.ModMask) { a.answerTool(e, it, b.allow, b.always) }})
-				}
-			}
-		}
-	}
-
-	// The composer.
-	for i, line := range inputLines {
-		a.put(r.x+1, composer+i, r.x+3, pick(i == 0, "›", ""), a.th.accent)
-		a.put(r.x+3, composer+i, maxX, line, a.th.primary)
-	}
-	if len(c.input) == 0 {
-		a.put(r.x+3, composer, maxX, composerHint(c), a.th.muted)
-	}
-	a.hits = append(a.hits, hit{area: rect{r.x, composer - 1, r.w, len(inputLines) + 1}, click: func(int, int, tcell.ModMask) { a.tabFocused, a.sessions.inDrawer = true, false }})
-	if focused && a.overlayFree() {
-		before := strings.ReplaceAll(string(c.input[:c.cursor]), "\n", " ⏎ ")
-		w := runewidth.StringWidth(before)
-		width := max(1, r.w-4)
-		row := min(len(inputLines)-1, w/width)
-		a.screen.ShowCursor(r.x+3+w-row*width, composer+row)
-	}
-
-	// The line about the thread.
-	parts := []string{either(c.model == "", "Claude Code", c.model), c.mode}
-	if c.effort != "" {
-		parts = append(parts, c.effort+" effort")
-	}
-	if c.context > 0 {
-		window := max(c.window, 200000)
-		parts = append(parts, fmt.Sprintf("%d%% of %s context", c.context*100/window, tokens(window)))
-	}
-	if c.cost > 0 {
-		parts = append(parts, fmt.Sprintf("$%.2f", c.cost))
-	}
-	x := a.put(r.x+1, status, maxX, strings.Join(parts, " · "), a.th.muted)
-	a.put(x, status, maxX, "   Shift+Tab mode · Ctrl+O tool output · ◆ menu: model, effort, undo", a.th.muted)
 }
 
 // composerHint is what the empty composer says.

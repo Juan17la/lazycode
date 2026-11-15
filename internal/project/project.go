@@ -91,7 +91,7 @@ func Save(path string, projects []Project) error {
 		}
 		entry := projectEntry{Name: p.Name}
 		for _, d := range p.Dirs {
-			entry.Directory = append(entry.Directory, directoryEntry{collapse(d)})
+			entry.Directory = append(entry.Directory, directoryEntry{Collapse(d)})
 		}
 		saved.Project = append(saved.Project, entry)
 	}
@@ -102,7 +102,8 @@ func Save(path string, projects []Project) error {
 	return writeAtomic(path, b.Bytes(), 0o644)
 }
 
-func collapse(path string) string {
+// Collapse writes a path under the home folder as ~/…
+func Collapse(path string) string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return path

@@ -2,9 +2,13 @@ package app
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/Juan17la/lazycode/internal/project"
+	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 )
 
 // Orchestrator (D-47, doc 17): the whole window swaps between Code and Orchestrator. Code is the editor
@@ -165,32 +169,37 @@ func (a *app) drawAIMode(st *dirState) {
 		}
 		a.fillBorder(rect{line, left.y, 1, left.h}, style)
 	}
-	a.put(left.x+1, left.y, left.x+left.w, a.viewIcon(viewAI)+" Threads", a.th.primary)
-	a.fillBorder(rect{left.x, left.y + 1, left.w, 1}, style)
-	a.drawSessions(rect{left.x + 1, left.y + 1, left.w - 2, left.h - 1})
+	a.drawSidebarFrame(left, style)
 
 	e := a.sessions.cur
 	maxX := right.x + right.w
-	title := "No session"
 	if p := a.sessions.past; p != nil && e == nil {
-		a.put(right.x+1, right.y, maxX, pastTitle(p), a.th.primary)
+		x := a.put(right.x+1, right.y, maxX, "◷ "+p.Title, a.th.primary.Bold(true))
+		x = a.put(x, right.y, maxX, "  "+p.Harness+" · "+project.Collapse(p.Dir), a.th.muted)
+		a.putRight(right.y, x+2, maxX-1, p.Updated.Format("Mon 2 Jan 2006, 15:04"), a.th.muted)
 		a.fillBorder(rect{right.x, right.y + 1, right.w, 1}, a.th.border)
 		a.drawPast(rect{right.x, right.y + 2, right.w, max(0, right.h-2)})
 		return
 	}
+	x := a.put(right.x+1, right.y, maxX, "No thread open", a.th.muted)
 	if e != nil {
-		title = e.marker() + " " + e.Name
+		x = a.put(right.x+1, right.y, maxX, e.marker()+" ", a.th.accent)
+		x = a.put(x, right.y, maxX, e.Name, a.th.primary.Bold(true))
 		if e.tab != nil && e.tab.term != nil {
 			if done, code := e.tab.term.Exited(); done {
-				title += fmt.Sprintf(" [exit %d]", code)
+				x = a.put(x, right.y, maxX, fmt.Sprintf(" [exit %d]", code), a.th.err)
 			}
 		}
-	}
-	x := a.put(right.x+1, right.y, maxX, title, a.th.primary)
-	if e != nil {
-		x = a.put(x, right.y, maxX, "  "+filepath.Base(e.home()), a.th.muted)
+		where := project.Collapse(e.home())
+		if !strings.HasPrefix(e.Name, e.Harness) {
+			where = e.Harness + " · " + where
+		}
+		x = a.put(x, right.y, maxX, "  "+where, a.th.muted)
 		if e.Worktree != "" {
-			a.put(x, right.y, maxX, "  ⎇ "+e.Worktree, a.th.accent)
+			x = a.put(x, right.y, maxX, "  ⎇ "+e.Worktree, a.th.icon["purple"])
+		}
+		if !e.Created.IsZero() {
+			a.putRight(right.y, x+2, maxX-1, "started "+e.Created.Format("Mon 2 Jan, 15:04"), a.th.muted)
 		}
 	}
 	a.fillBorder(rect{right.x, right.y + 1, right.w, 1}, a.th.border)
@@ -233,4 +242,39 @@ func (a *app) fitTerm(it *tabItem, size rect) {
 	if it.sess != nil { // A tool redraws when resized, which isn't it working.
 		it.sess.ignoreUntil = time.Now().Add(resizeNoise)
 	}
+}
+
+// putRight draws text ending at maxX, if it fits after minX.
+func (a *app) putRight(y, minX, maxX int, text string, style tcell.Style) {
+	if x := maxX - runewidth.StringWidth(text); x >= minX {
+		a.put(x, y, maxX, text, style)
+	}
+}
+
+// drawSidebarFrame is Orchestrator's sidebar: its title and how many threads there are, the threads,
+// and at the foot the folder the threads start in and today's date.
+func (a *app) drawSidebarFrame(r rect, style tcell.Style) {
+	maxX := r.x + r.w
+	threads := 0
+	for _, e := range a.sessions.entries {
+		if !e.isShell && !e.Hidden {
+			threads++
+		}
+	}
+	x := a.put(r.x+1, r.y, maxX, a.viewIcon(viewAI)+" Threads", a.th.icon[viewColour[viewAI]].Bold(true))
+	if threads > 0 {
+		a.putRight(r.y, x+1, maxX-1, fmt.Sprint(threads), a.th.muted)
+	}
+	a.fillBorder(rect{r.x, r.y + 1, r.w, 1}, style)
+	list := rect{r.x + 1, r.y + 1, r.w - 2, r.h - 1}
+	if r.h >= 12 { // The foot: a rule, the folder, the date.
+		foot := r.y + r.h - 2
+		list.h -= 3
+		a.fillBorder(rect{r.x, foot - 1, r.w, 1}, style)
+		a.put(r.x+1, foot, maxX-1, "⌂ "+project.Collapse(a.dirPath()), a.th.muted)
+		now := time.Now()
+		x := a.put(r.x+1, foot+1, maxX-1, "◷ "+now.Format("Mon 2 Jan 2006"), a.th.muted)
+		a.putRight(foot+1, x+1, maxX-1, now.Format("15:04"), a.th.primary)
+	}
+	a.drawSessions(list)
 }

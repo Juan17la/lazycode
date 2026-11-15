@@ -59,6 +59,14 @@ func (a *app) groupName(g menuGroup) string {
 	return either(a.aiMode, "◆ Orchestrator", "◆ Code")
 }
 
+// menuLabel is a menu's name on the bar. The first, the mode, is a label with room around it.
+func (a *app) menuLabel(i int) string {
+	return either(i == 0, " "+a.groupName(menuBar[i])+" ", a.groupName(menuBar[i]))
+}
+
+// menuGap is the room between the bar's names, more when the window is wide.
+func menuGap(w int) int { return pick(w >= 120, 2, 1) }
+
 // menuBar is filled in by init, because its items call code that opens the menus.
 var menuBar []menuGroup
 
@@ -289,9 +297,9 @@ func (a *app) openMenuBar(group int) {
 		a.menu = &openMenu{group: 0, x: 0, y: 1, items: allMenus()}
 		return
 	}
-	x := 1
-	for _, g := range menuBar[:group] {
-		x += runewidth.StringWidth(a.groupName(g)) + 1
+	x := 0
+	for i := range group {
+		x += runewidth.StringWidth(a.menuLabel(i)) + menuGap(w)
 	}
 	a.menu = &openMenu{group: group, x: x, y: 1, items: menuBar[group].items}
 }
@@ -341,14 +349,16 @@ func (a *app) drawMenuBar(w int) {
 		x = a.put(0, 0, w, " ≡ ", a.th.accent)
 		a.hits = append(a.hits, hit{area: rect{0, 0, x, 1}, click: func(int, int, tcell.ModMask) { a.openMenuBar(0) }})
 	} else {
-		x = 1
-		for i, group := range menuBar {
-			style := a.th.primary
+		for i := range menuBar {
+			style, label := a.th.primary, a.menuLabel(i)
+			if i == 0 { // The mode, as a label of its own colour.
+				style = a.pill(either(a.aiMode, "purple", "blue"))
+			}
 			if a.menu != nil && a.menu.group == i {
 				style = a.pill("accent")
 			}
 			start := x
-			x = a.put(x, 0, w, a.groupName(group), style)
+			x = a.put(x, 0, w, label, style)
 			at := i
 			a.hits = append(a.hits, hit{area: rect{start, 0, x - start, 1}, click: func(int, int, tcell.ModMask) {
 				if a.menu != nil && a.menu.group == at {
@@ -357,10 +367,11 @@ func (a *app) drawMenuBar(w int) {
 				}
 				a.openMenuBar(at)
 			}})
-			x++
+			x += menuGap(w)
 		}
 	}
-	// The buttons at the far end stay, whatever else has to give way.
+	// On the right, where we are: the project, the folder and its branch, then the buttons, which
+	// stay whatever else has to give way.
 	right := w
 	button := func(label string, style tcell.Style, action string) {
 		right -= runewidth.StringWidth(label)
@@ -372,17 +383,28 @@ func (a *app) drawMenuBar(w int) {
 	}
 	button("? ", a.th.icon["green"], "app.shortcuts")
 	button("⚙ ", a.th.icon["cyan"], "app.settings")
-	maxX := max(0, right)
-	x = a.put(x+1, 0, maxX, "✻ ", a.th.icon["orange"])
+	right -= 2
+	if right > x {
+		a.put(right, 0, right+1, "│", a.th.muted)
+	}
+	name, dir := a.projects[a.project].Name, filepath.Base(a.dirPath())
+	branch := a.branchLabel()
+	width := runewidth.StringWidth("✻ "+name+" › "+dir) + 1
+	if branch != "" {
+		width += runewidth.StringWidth(branch) + 3
+	}
+	maxX := max(0, right-1)
+	x = max(x+1, maxX-width)
+	x = a.put(x, 0, maxX, "✻ ", a.th.icon["orange"])
 	start := x
-	x = a.put(x, 0, maxX, a.projects[a.project].Name, a.th.accent)
+	x = a.put(x, 0, maxX, name, a.th.accent)
 	a.hits = append(a.hits, hit{area: rect{start, 0, x - start, 1}, click: func(int, int, tcell.ModMask) { a.openProjectHub(projectItems) }})
 	x = a.put(x, 0, maxX, " › ", a.th.muted)
 	start = x
-	x = a.put(x, 0, maxX, filepath.Base(a.dirPath()), a.th.primary)
+	x = a.put(x, 0, maxX, dir, a.th.primary)
 	a.hits = append(a.hits, hit{area: rect{start, 0, x - start, 1}, click: func(int, int, tcell.ModMask) { a.openDirHub(folderItems) }})
-	if branch := a.branchLabel(); branch != "" {
-		a.put(max(x+2, maxX-runewidth.StringWidth(branch)-1), 0, maxX, branch, a.th.icon["purple"])
+	if branch != "" {
+		a.put(x+3, 0, maxX, branch, a.th.icon["purple"])
 	}
 }
 

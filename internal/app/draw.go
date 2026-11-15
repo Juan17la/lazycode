@@ -49,9 +49,9 @@ func (a *app) draw() {
 
 	a.floating, a.lines = a.floating[:0], a.lines[:0]
 	a.drawMenuBar(w)
-	if h > 4 { // Rules set the bars apart from what's between them.
-		a.fillLine(rect{0, 1, w, 1}, a.th.border)
-		a.fillLine(rect{0, h - 2, w, 1}, a.th.border)
+	if h > 4 { // Heavy rules set the bars apart from what's between them, and lines inside join them.
+		a.drawLine(rect{0, 1, w, 1}, a.th.border, '┃', '━')
+		a.drawLine(rect{0, h - 2, w, 1}, a.th.border, '┃', '━')
 	}
 
 	a.aiSync()
