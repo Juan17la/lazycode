@@ -47,8 +47,12 @@ func (a *app) draw() {
 	w, h := s.Size()
 	st := a.dir()
 
-	a.floating = a.floating[:0]
+	a.floating, a.lines = a.floating[:0], a.lines[:0]
 	a.drawMenuBar(w)
+	if h > 4 { // Rules set the bars apart from what's between them.
+		a.fillLine(rect{0, 1, w, 1}, a.th.border)
+		a.fillLine(rect{0, h - 2, w, 1}, a.th.border)
+	}
 
 	a.aiSync()
 	if a.aiMode {
@@ -70,6 +74,7 @@ func (a *app) draw() {
 	}
 	a.hits = append(a.hits, a.deferred...)
 	a.deferred = a.deferred[:0]
+	a.joinLines()
 	if a.review != nil {
 		a.drawReview(w, h)
 	}
@@ -107,17 +112,7 @@ func (a *app) branchLabel() string {
 }
 
 // fillLine draws a divider in r, which is one cell wide or one cell high.
-func (a *app) fillLine(r rect, style tcell.Style) {
-	char := '│'
-	if r.w > 1 {
-		char = '─'
-	}
-	for y := r.y; y < r.y+r.h; y++ {
-		for x := r.x; x < r.x+r.w; x++ {
-			a.screen.SetContent(x, y, char, nil, style)
-		}
-	}
-}
+func (a *app) fillLine(r rect, style tcell.Style) { a.drawLine(r, style, '│', '─') }
 
 // fillBorder is fillLine, but the border of what has focus is drawn thick.
 func (a *app) fillBorder(r rect, style tcell.Style) {
@@ -125,14 +120,81 @@ func (a *app) fillBorder(r rect, style tcell.Style) {
 		a.fillLine(r, style)
 		return
 	}
-	char := '┃'
+	a.drawLine(r, style, '┃', '━')
+}
+
+func (a *app) drawLine(r rect, style tcell.Style, vertical, horizontal rune) {
+	char := vertical
 	if r.w > 1 {
-		char = '━'
+		char = horizontal
 	}
 	for y := r.y; y < r.y+r.h; y++ {
 		for x := r.x; x < r.x+r.w; x++ {
 			a.screen.SetContent(x, y, char, nil, style)
 		}
+	}
+	a.lines = append(a.lines, r)
+}
+
+// boxArms is each line character with how its arms go up, right, down and left: 0 none, 1 thin, 2 thick.
+var boxArms, boxJoint = func() (map[rune][4]byte, map[[4]byte]rune) {
+	arms, joint := map[rune][4]byte{}, map[[4]byte]rune{}
+	table := []rune("─0101━0202│1010┃2020┌0110┍0210┎0120┏0220┐0011┑0012┒0021┓0022└1100┕1200┖2100┗2200┘1001┙1002┚2001┛2002" +
+		"├1110┝1210┞2110┟1120┠2120┡2210┢1220┣2220┤1011┥1012┦2011┧1021┨2021┩2012┪1022┫2022┬0111┭0112┮0211┯0212┰0121┱0122" +
+		"┲0221┳0222┴1101┵1102┶1201┷1202┸2101┹2102┺2201┻2202┼1111┽1112┾1211┿1212╀2111╁1121╂2121╃2112╄2211╅1122╆1221╇2212" +
+		"╈1222╉2122╊2221╋2222╴0001╵1000╶0100╷0010╸0002╹2000╺0200╻0020╼0201╽1020╾0102╿2010")
+	for i := 0; i+4 < len(table); i += 5 {
+		var a [4]byte
+		for j := range a {
+			a[j] = byte(table[i+1+j] - '0')
+		}
+		arms[table[i]], joint[a] = a, table[i]
+	}
+	return arms, joint
+}()
+
+// joinLines puts joints where the lines drawn this frame meet: a line that ends against another one
+// gives it an arm its way, so ┃ under ━ makes ┳. Only those lines are looked at, never text.
+func (a *app) joinLines() {
+	armsAt := func(x, y int) [4]byte {
+		for _, r := range a.lines {
+			if r.contains(x, y) {
+				text, _, _ := a.screen.Get(x, y)
+				for _, c := range text {
+					return boxArms[c]
+				}
+			}
+		}
+		return [4]byte{}
+	}
+	type joint struct {
+		x, y int
+		char rune
+	}
+	var joints []joint
+	near := [4][2]int{{0, -1}, {1, 0}, {0, 1}, {-1, 0}}
+	for _, r := range a.lines {
+		for y := r.y; y < r.y+r.h; y++ {
+			for x := r.x; x < r.x+r.w; x++ {
+				own := armsAt(x, y)
+				if own == ([4]byte{}) {
+					continue // Text was drawn over it.
+				}
+				arms := own
+				for side, d := range near {
+					if arms[side] == 0 {
+						arms[side] = armsAt(x+d[0], y+d[1])[(side+2)%4] // Its arm that points back here.
+					}
+				}
+				if c, ok := boxJoint[arms]; ok && arms != own {
+					joints = append(joints, joint{x, y, c})
+				}
+			}
+		}
+	}
+	for _, j := range joints {
+		_, style, _ := a.screen.Get(j.x, j.y)
+		a.screen.SetContent(j.x, j.y, j.char, nil, style)
 	}
 }
 

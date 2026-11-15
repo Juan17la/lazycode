@@ -141,12 +141,15 @@ func (a *app) panelWidth(w int) int {
 func (a *app) regions() (first, second, tabs rect) {
 	w, h := a.screen.Size()
 	tabs = rect{0, 1, w, max(0, h-2)}
+	if h > 4 { // Under the top bar's rule, and over the bottom one's.
+		tabs = rect{0, 2, w, h - 4}
+	}
 	if w < minWidthForPanel {
 		return first, second, tabs
 	}
 	width := a.panelWidth(w)
 	onLeft := a.cfg.UI.Sidebar != "right"
-	first = rect{0, 1, width, tabs.h}
+	first = rect{0, tabs.y, width, tabs.h}
 	if !onLeft {
 		first.x = w - width
 	} else {
@@ -154,7 +157,7 @@ func (a *app) regions() (first, second, tabs rect) {
 	}
 	tabs.w -= width + 1
 	if a.showSecond && !a.aiMode && w >= minWidthForSecondPanel { // Orchestrator has one sidebar.
-		second = rect{0, 1, width, tabs.h}
+		second = rect{0, tabs.y, width, tabs.h}
 		if onLeft {
 			second.x = w - width
 		} else {

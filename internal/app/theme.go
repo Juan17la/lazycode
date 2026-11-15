@@ -152,10 +152,16 @@ func (a *app) paintBackground(st *dirState, w, h int) {
 			fg, bg, _ := style.Decompose()
 			if fg == tcell.ColorDefault || bg == tcell.ColorDefault {
 				region := a.th.bg
+				py := y // The rules take the colour of what they border.
+				if h > 4 && y == 1 {
+					py = 2
+				} else if h > 4 && y == h-2 {
+					py = h - 3
+				}
 				switch {
 				case y == 0 || y == h-1:
 					region = a.th.bar
-				case first.contains(x, y) || second.contains(x, y):
+				case first.contains(x, py) || second.contains(x, py):
 					region = a.th.panel
 				default:
 					for _, p := range panes {
