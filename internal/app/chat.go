@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,6 +56,9 @@ type chatItem struct {
 	open            bool             // A tool call shows its output.
 	answer          string           // An approval's, once given.
 	code            [][]syntax.Class // Highlighting of text's lines, by rune, worked out once.
+	raw             json.RawMessage  // An approval's input.
+	questions       []*question      // AskUserQuestion's, and the one being answered.
+	at              int
 }
 
 // chat is a native thread's state.
@@ -225,10 +229,14 @@ func (a *app) chatEvent(e *sessionEntry, ev agent.Event) {
 			}
 		}
 	case agent.Approval:
-		add(&chatItem{kind: ciApproval, tool: ev.Tool, input: ev.Input, id: ev.ID})
+		it := &chatItem{kind: ciApproval, tool: ev.Tool, input: ev.Input, id: ev.ID, raw: ev.Raw}
+		if ev.Tool == "AskUserQuestion" {
+			it.questions = parseQuestions(ev.Raw)
+		}
+		add(it)
 		e.status = session.Attention
 		if !viewing {
-			a.sessions.send(e.Name, ev.Tool+" is asking to run")
+			a.sessions.send(e.Name, pick(it.questions != nil, "Claude Code has a question", ev.Tool+" is asking to run"))
 		}
 	case agent.UserEcho:
 		add(&chatItem{kind: ciNote, text: ev.Text})
@@ -356,6 +364,10 @@ func (a *app) chatKey(e *sessionEntry, ev *tcell.EventKey) {
 	}
 	if c.diff != nil {
 		a.diffKey(e, name)
+		return
+	}
+	if it := c.pendingApproval(); it != nil && it.questions != nil {
+		a.askKey(e, it, name)
 		return
 	}
 	if it := c.pendingApproval(); it != nil {
@@ -638,8 +650,16 @@ func (a *app) chatLines(e *sessionEntry, width int) []chatLine {
 			}
 		case ciApproval:
 			if it.answer != "" {
-				out = append(out, chatLine{text: "◆ " + it.tool + "  " + oneLine(it.input) + "  " + it.answer, style: a.th.muted})
+				what := it.tool + "  " + oneLine(it.input)
+				if it.questions != nil {
+					what = oneLine(it.questions[0].text)
+				}
+				out = append(out, chatLine{text: "◆ " + what + "  " + it.answer, style: a.th.muted})
 				continue
+			}
+			if it.questions != nil {
+				out = append(out, a.questionLines(e, it, width)...)
+				break
 			}
 			add("", "◆ "+it.tool+" asks to run: "+it.input, a.th.success)
 			out = append(out, chatLine{text: "[y] Allow once   [a] Always   [n] Deny", style: a.th.accent})
@@ -808,7 +828,7 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 		a.put(r.x+3, composer+i, maxX, line, a.th.primary)
 	}
 	if len(c.input) == 0 {
-		a.put(r.x+3, composer, maxX, pick(c.pendingApproval() != nil, "y allows, a always, n denies", "Ask, @ for a file, / for a command"), a.th.muted)
+		a.put(r.x+3, composer, maxX, composerHint(c), a.th.muted)
 	}
 	a.hits = append(a.hits, hit{area: rect{r.x, composer - 1, r.w, len(inputLines) + 1}, click: func(int, int, tcell.ModMask) { a.tabFocused, a.sessions.inDrawer = true, false }})
 	if focused && a.overlayFree() {
@@ -833,6 +853,17 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 	}
 	x := a.put(r.x+1, status, maxX, strings.Join(parts, " · "), a.th.muted)
 	a.put(x, status, maxX, "   Shift+Tab mode · Ctrl+O tool output · ◆ menu: model, effort, undo", a.th.muted)
+}
+
+// composerHint is what the empty composer says.
+func composerHint(c *chat) string {
+	switch it := c.pendingApproval(); {
+	case it == nil:
+		return "Ask, @ for a file, / for a command"
+	case it.questions != nil:
+		return "A number answers, n declines"
+	}
+	return "y allows, a always, n denies"
 }
 
 // tokens is a count as 200K or 1M.

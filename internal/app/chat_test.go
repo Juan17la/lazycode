@@ -28,6 +28,13 @@ func runFakeClaude() {
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			Response struct {
+				Response struct {
+					UpdatedInput struct {
+						Answers map[string]string `json:"answers"`
+					} `json:"updatedInput"`
+				} `json:"response"`
+			} `json:"response"`
 		}
 		json.Unmarshal(in.Bytes(), &m) //nolint:errcheck // The test sends what it knows.
 		switch {
@@ -39,6 +46,15 @@ func runFakeClaude() {
 			say(`{"type":"result","subtype":"error_during_execution","is_error":true}`)
 		case m.Request.Subtype == "set_permission_mode":
 			say(`{"type":"system","subtype":"status","permissionMode":"acceptEdits"}`)
+		case m.Type == "control_response" && len(m.Response.Response.UpdatedInput.Answers) > 0:
+			a := m.Response.Response.UpdatedInput.Answers
+			out.Encode(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{ //nolint:errcheck // Stdout.
+				map[string]any{"type": "text", "text": "got " + a["Which color?"] + " and " + a["Which sizes?"]}}}})
+			say(`{"type":"result","subtype":"success"}`)
+		case m.Type == "user" && m.Message.Content == "ask":
+			say(`{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[` +
+				`{"question":"Which color?","header":"Color","multiSelect":false,"options":[{"label":"Red","description":"warm"},{"label":"Blue","description":"cool"}]},` +
+				`{"question":"Which sizes?","header":"Size","multiSelect":true,"options":[{"label":"S"},{"label":"M"},{"label":"L"}]}]}}}`)
 		case m.Type == "control_response" && edit != "":
 			os.WriteFile(edit, []byte("one\nTWO\nthree\n"), 0o644) //nolint:errcheck // The test checks the file.
 			edit = ""
@@ -202,4 +218,27 @@ func TestParallelThreads(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(u.dir, "b.txt")); err != nil {
 		t.Fatal("not merged back:", err)
 	}
+}
+
+func TestChatQuestions(t *testing.T) {
+	u := withTool(t, "claude", nil)
+	u.alt('a')
+	u.press("n")
+	u.wait("Start a session")
+	u.press("Claude Code")
+	u.key(tcell.KeyEnter)
+	u.wait("Ask, @ for a file")
+
+	u.sendLine("ask")
+	u.wait("◆ Color: (1 of 2) Which color?")
+	u.wait("[2] Blue · cool")
+	u.wait("A number answers, n declines")
+	u.press("2")
+	u.wait("◆ Size: (2 of 2) Which sizes?")
+	u.press("1")
+	u.press("3")
+	u.wait("[3] ☑ L")
+	u.key(tcell.KeyEnter)
+	u.wait("got Blue and S, L")
+	u.wait("Answered: Blue; S, L")
 }
