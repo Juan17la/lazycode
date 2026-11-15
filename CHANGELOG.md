@@ -16,6 +16,9 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 - AI tabs and the AI view moved from Code to Orchestrator. Alt+A switches modes instead of AI mode.
 - A rule sets the menu bar and the status line apart from the panels, and border lines now join where they meet (┬ ├ ┼ ┴).
+- The menu bar shows the mode as a coloured label, spaces its menus out on wide windows, and keeps the project, folder and branch together on the right. Heavy rules frame both bars.
+- Orchestrator's sidebar counts the threads, shows when each started and when each past session was last used, colours its sections, and keeps the folder and today's date at its foot. A thread's title line shows its folder and when it started.
+- Chats read as turns: your messages sit on their own shade with ❯, answers start with ●, tool calls stay together with their ✓ on the right, and past sessions are drawn the same way. The line under the composer shows the model as a label, the permission mode in its colour, and a context meter.
 
 ## [0.1.0] - 2026-11-13
 

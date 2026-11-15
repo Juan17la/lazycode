@@ -7,12 +7,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Juan17la/lazycode/internal/buffer"
 	"github.com/Juan17la/lazycode/internal/session"
 	"github.com/Juan17la/lazycode/internal/term"
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 )
 
 const (
@@ -60,7 +62,7 @@ type sessionList struct {
 	histReading bool
 	histRead    bool
 	past        *session.Past
-	turns       []session.Turn
+	pastChat    *chat // past's turns, laid out as a chat.
 	scroll      int
 	inDrawer    bool // The shown thread's drawer has the keys, not its chat or tool.
 	send        func(title, body string)
@@ -632,37 +634,61 @@ func (a *app) drawSessions(r rect) {
 		},
 		wheel: func(delta int) { s.sel = max(0, min(s.sel+delta, len(list)-1)) },
 	})
+	now := time.Now()
 	for i := top; i < len(list) && i < top+rows; i++ {
 		row := list[i]
 		y := y0 + i - top
 		x := r.x + 1 + 2*row.depth
+		sel := i == s.sel && focused
+		if sel { // The whole row, so the selection reads as one band.
+			for cx := r.x; cx < maxX; cx++ {
+				a.screen.SetContent(cx, y, ' ', nil, a.th.active)
+			}
+		}
 		if row.change != nil || row.todo != nil {
-			a.drawThreadRow(row, x, y, maxX, i == s.sel && focused)
+			a.drawThreadRow(row, x, y, maxX, sel)
 			continue
 		}
 		if p := row.past; p != nil {
-			style := pick(i == s.sel && focused, a.th.active, pick(s.past == p, a.th.primary, a.th.muted))
-			a.put(x, y, maxX, "◷ "+p.Title, style)
+			date := when(p.Updated, now)
+			end := maxX - runewidth.StringWidth(date) - 1
+			a.put(end, y, maxX, date, pick(sel, a.th.active, a.th.muted))
+			a.put(x, y, end-1, runewidth.Truncate("◷ "+p.Title, end-1-x, "…"), pick(sel, a.th.active, pick(s.past == p, a.th.primary, a.th.muted)))
 			continue
 		}
-		if row.e == nil {
+		if row.e == nil { // A heading: a project, a folder, or one of the sections under the threads.
 			style := a.th.muted
-			if i == s.sel && focused {
-				style = a.th.active
+			switch {
+			case strings.HasPrefix(row.key, "p:"):
+				style = a.th.primary.Bold(true)
+			case row.key == changesKey:
+				style = a.th.icon["yellow"].Bold(true)
+			case row.key == todoKey:
+				style = a.th.icon["cyan"].Bold(true)
+			case row.key == historyKey:
+				style = a.th.icon["purple"].Bold(true)
 			}
-			a.put(x, y, maxX, either(s.folded[row.key], "▸ ", "▾ ")+row.label, style)
+			a.put(x, y, maxX, either(s.folded[row.key], "▸ ", "▾ ")+row.label, pick(sel, a.th.active.Bold(true), style))
 			continue
 		}
 		e := row.e
-		style := a.th.primary
-		if e.status == session.Attention {
-			style = a.th.success
+		markStyle := map[session.Status]tcell.Style{session.Running: a.th.accent, session.Attention: a.th.success, session.Exited: a.th.err}[e.status]
+		if markStyle == (tcell.Style{}) {
+			markStyle = a.th.muted
 		}
-		if i == s.sel && focused {
-			style = a.th.active
+		name := pick(e.status == session.Attention, a.th.success, a.th.primary)
+		if e == s.cur {
+			name = name.Bold(true)
 		}
-		a.put(x, y, maxX-3, e.marker()+" "+e.Name, style)
-		a.put(maxX-3, y, maxX, " × ", a.th.err)
+		age := when(e.Created, now)
+		if e.Pinned {
+			age = "⚲ " + age
+		}
+		end := maxX - 3 - runewidth.StringWidth(age)
+		a.put(end, y, maxX-3, age, pick(sel, a.th.active, a.th.muted))
+		x = a.put(x, y, end-1, e.marker()+" ", pick(sel, a.th.active, markStyle))
+		a.put(x, y, end-1, runewidth.Truncate(e.Name, end-1-x, "…"), pick(sel, a.th.active, name))
+		a.put(maxX-3, y, maxX, " × ", pick(sel, a.th.active.Foreground(accentOf(a.th)), a.th.muted))
 		a.hits = append(a.hits, hit{area: rect{maxX - 3, y, 3, 1}, click: func(int, int, tcell.ModMask) { a.hideEntry(e) }})
 	}
 }

@@ -92,12 +92,12 @@ func TestNativeChat(t *testing.T) {
 	u.wait("Start a session")
 	u.press("Claude Code")
 	u.key(tcell.KeyEnter)
-	u.wait("fake-model · default")
+	u.wait("fake-model  default")
 	u.wait("Ask, @ for a file")
 
 	u.sendLine("hello") // Into the composer, and the answer in the chat.
 	u.wait("echo: hello")
-	u.wait("25% of 200K context · $0.25")
+	u.wait("25% of 200K · $0.25")
 
 	u.sendLine("approve")
 	u.wait("Bash asks to run: make test")
@@ -106,7 +106,7 @@ func TestNativeChat(t *testing.T) {
 	u.wait("Allowed once")
 
 	u.key(tcell.KeyBacktab)
-	u.wait("fake-model · acceptEdits")
+	u.wait("fake-model  acceptEdits")
 
 	u.press("/re") // The tool's commands.
 	u.wait("/review")
