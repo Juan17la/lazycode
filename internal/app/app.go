@@ -93,6 +93,7 @@ type app struct {
 
 	tabFocused     bool
 	aiMode         bool // Orchestrator (D-47): the whole window is for AI, in place of Code.
+	picking        bool // Started from the app icon, and no folder chosen yet: only the start window shows.
 	codeTabFocused bool // Whether a tab had the keys in Code, for coming back to it.
 	chord          bool // Ctrl+K was pressed, and the next key finishes it.
 	escaped        bool // Esc was pressed in a file, so : opens the command bar next.
@@ -153,8 +154,9 @@ func newApp(screen tcell.Screen, projects []project.Project, dir, startup string
 
 // Run shows the UI until the user quits, with dir as the starting folder. startup
 // is shown first if it's set, such as a config error.
-func Run(screen tcell.Screen, projects []project.Project, dir, startup, version string) error {
-	return runApp(screen, projects, dir, startup, func(a *app) { a.upd.version = version })
+// pick starts on the start window instead, which waits for a folder to be chosen: the app icon's way in.
+func Run(screen tcell.Screen, projects []project.Project, dir, startup, version string, pick bool) error {
+	return runApp(screen, projects, dir, startup, func(a *app) { a.upd.version, a.picking = version, pick })
 }
 
 // runApp is Run, with a chance to change the app before it starts. Tests use it to fake the updater.
@@ -193,6 +195,9 @@ func runApp(screen tcell.Screen, projects []project.Project, dir, startup string
 	defer a.recovery.Wait() // Lets waiting recovery files finish when stopped by a signal.
 	a.offerRecovery()
 	a.firstQuestions()
+	if a.picking {
+		a.openStart()
+	}
 
 	// SIGHUP arrives when the terminal window is closed.
 	stop := make(chan os.Signal, 1)

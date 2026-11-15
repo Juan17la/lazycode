@@ -17,7 +17,7 @@ import (
 func launchWith(t *testing.T, dir string, projects []project.Project) *ui {
 	t.Helper()
 	u := &ui{t: t, screen: &recordingScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8")}, dir: dir, exited: make(chan error, 1)}
-	go func() { u.exited <- Run(u.screen, projects, dir, "", "dev") }()
+	go func() { u.exited <- Run(u.screen, projects, dir, "", "dev", false) }()
 	u.wait("Files")
 	t.Cleanup(func() {
 		select {
@@ -428,4 +428,38 @@ func TestProjectsReturnToTheirOwnDirectory(t *testing.T) {
 	w.press("first")
 	w.key(tcell.KeyEnter)
 	w.wait("› two")
+}
+
+func TestStartWindowWaitsForAFolder(t *testing.T) {
+	dir := workDir(t, map[string]string{"a.txt": "one\n"})
+	root := filepath.Dir(dir)
+	for _, k := range []string{"HOME", "USERPROFILE"} {
+		t.Setenv(k, root)
+	}
+	for _, k := range []string{"XDG_CONFIG_HOME", "AppData", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(k, filepath.Join(root, k))
+	}
+	shows := launchShows
+	launchShows = "✻ LazyCode"
+	u := launchTweaked(t, dir, func(a *app) { // As main does from the icon: standing in the home folder.
+		a.projects = append(a.projects, project.Project{Name: "Current folder", Dirs: []string{root}, Unsaved: true})
+		a.dirOf = append(a.dirOf, 0)
+		a.project, a.picking = len(a.projects)-1, true
+	})
+	launchShows = shows
+	u.wait("[o Open a folder…]")
+	if strings.Contains(u.text(), "Files") {
+		t.Fatal("nothing but the start window should show until a folder is chosen")
+	}
+	u.key(tcell.KeyEsc) // It stays: only a folder or Quit leaves it.
+	u.wait("✻ LazyCode")
+	u.press("1")
+	u.wait("a.txt")
+	u.waitGone("✻ LazyCode")
+	u.alt('p')
+	u.wait("Switch to")
+	if strings.Contains(u.text(), "Current folder") {
+		t.Fatal("the folder it started in shouldn't stay as a project")
+	}
+	u.key(tcell.KeyEsc)
 }

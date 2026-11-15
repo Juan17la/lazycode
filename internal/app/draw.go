@@ -48,6 +48,19 @@ func (a *app) draw() {
 	st := a.dir()
 
 	a.floating, a.lines = a.floating[:0], a.lines[:0]
+	if a.picking { // Nothing's open yet: the start window, and the status line for its messages.
+		if a.onboard != nil {
+			a.drawOnboard(w, h)
+		} else if len(a.modals) > 0 {
+			a.drawModals(w, h)
+		}
+		if a.message != "" || len(a.prompts) > 0 { // Not the usual keys: they're for a folder not open yet.
+			a.drawStatus(w, h)
+		}
+		a.paintBackground(st, w, h)
+		s.Show()
+		return
+	}
 	a.drawMenuBar(w)
 	if h > 4 { // Heavy rules set the bars apart from what's between them, and lines inside join them.
 		a.drawLine(rect{0, 1, w, 1}, a.th.border, '┃', '━')
@@ -84,7 +97,7 @@ func (a *app) draw() {
 	if a.menu != nil {
 		a.drawMenu(w, h)
 	}
-	if len(a.modals) > 0 {
+	if len(a.modals) > 0 && a.onboard == nil { // Onboarding has the keys until it's done.
 		a.drawModals(w, h)
 	}
 	a.drawStatus(w, h)

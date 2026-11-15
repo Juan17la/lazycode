@@ -545,3 +545,61 @@ func (a *app) dropRestoredTabs(st *dirState, path string) {
 		}
 	}
 }
+
+// openStart is the start window, for when LazyCode is opened from its app icon: it waits for a folder,
+// one of the projects' or any other, and nothing else shows until one is chosen.
+func (a *app) openStart() {
+	home, _ := os.UserHomeDir()
+	chosen := func(path string) {
+		a.closeModal(false)
+		a.picking = false
+		if cur := a.projects[a.project]; cur.Unsaved && !a.listed(path) {
+			a.projects[a.project].Dirs = []string{path} // The folder it started in was only a place to stand.
+			a.dirOf[a.project] = 0
+			a.afterSwitch()
+			return
+		}
+		placeholder := a.project
+		a.goToFolder(path)
+		if a.project != placeholder && a.projects[placeholder].Unsaved { // Gone, as nothing was ever open in it.
+			a.projects = slices.Delete(a.projects, placeholder, placeholder+1)
+			a.dirOf = slices.Delete(a.dirOf, placeholder, placeholder+1)
+			if a.project > placeholder {
+				a.project--
+			}
+		}
+	}
+	browse := func() {
+		a.openFolderBrowser("Open a folder", "Open this folder", either(home == "", a.dirPath(), home), chosen)
+	}
+	a.openModal(&modal{title: "✻ LazyCode", width: 72, compact: true, keep: true,
+		hint: "↑↓ move   1-9 pick   Enter open",
+		buttons: []modalButton{
+			{label: "Open a folder…", key: 'o', run: browse},
+			{label: "Quit", key: 'q', run: func() { a.do("app.quit") }},
+		},
+		build: func() []modalRow {
+			var rows []modalRow
+			n := 0
+			for _, p := range a.projects {
+				if p.Unsaved {
+					continue
+				}
+				rows = append(rows, modalRow{label: p.Name, header: true})
+				for _, dir := range p.Dirs {
+					dir := dir
+					rows = append(rows, modalRow{label: filepath.Base(dir), value: project.Collapse(dir), hotkey: hotkeyFor(n), run: func() { chosen(dir) }})
+					n++
+				}
+			}
+			if n == 0 {
+				rows = append(rows, modalRow{label: "No projects yet. O opens a folder to start with."})
+			}
+			return rows
+		}})
+}
+
+// listed reports whether a folder is in a saved project.
+func (a *app) listed(path string) bool {
+	return slices.ContainsFunc(a.projects, func(p project.Project) bool { return !p.Unsaved && slices.Contains(p.Dirs, path) })
+}

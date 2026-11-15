@@ -82,7 +82,7 @@ func TestBackgroundIsPaintedByRegion(t *testing.T) {
 }
 
 func TestModalSpacesItsOptions(t *testing.T) {
-	u := launch(t, t.TempDir())
+	u := start(t, nil) // start, not launch: launch alone would write the real settings.
 	u.run("appearance")
 	u.wait("Text style")
 	_, icons := u.find("Icons")

@@ -38,6 +38,7 @@ type modal struct {
 	submit    func()                   // What Enter does in a text field.
 	closed    func()                   // Runs if it's dismissed, to undo a preview.
 	buttons   []modalButton            // A row of them under the title, each with its letter.
+	keep      bool                     // Only its own buttons close it: not Esc, ✗ or a click outside.
 }
 
 // modalButton is one of a window's buttons, run by its letter or a click. The first is the main one.
@@ -143,7 +144,9 @@ func (a *app) handleModalKey(ev *tcell.EventKey) {
 			m.filter = ""
 			return
 		}
-		a.closeModal(true)
+		if !m.keep {
+			a.closeModal(true)
+		}
 	case tcell.KeyUp, tcell.KeyBacktab:
 		move(-1)
 	case tcell.KeyDown, tcell.KeyTab:
@@ -334,7 +337,7 @@ func (a *app) drawModals(w, h int) {
 	x0, y0 := (w-bw)/2, max(0, (h-bh)/2)
 	a.frame(rect{x0, y0, bw, bh}, a.th.borderFocus)
 	a.hits = append(a.hits[:0], hit{area: rect{0, 0, w, h}, click: func(int, int, tcell.ModMask) {
-		if m.submit == nil { // A stray click mustn't lose what was typed in a form.
+		if m.submit == nil && !m.keep { // A stray click mustn't lose what was typed in a form.
 			a.closeModal(true)
 		}
 	}})
@@ -348,8 +351,10 @@ func (a *app) drawModals(w, h int) {
 
 	maxX := x0 + bw - 2
 	a.put(x0+2, y0, maxX, " "+m.title+" ", a.th.accent)
-	a.put(x0+bw-4, y0, x0+bw-1, " ✗ ", a.th.err)
-	a.hits = append(a.hits, hit{area: rect{x0 + bw - 4, y0, 3, 1}, click: func(int, int, tcell.ModMask) { a.closeModal(true) }})
+	if !m.keep {
+		a.put(x0+bw-4, y0, x0+bw-1, " ✗ ", a.th.err)
+		a.hits = append(a.hits, hit{area: rect{x0 + bw - 4, y0, 3, 1}, click: func(int, int, tcell.ModMask) { a.closeModal(true) }})
+	}
 
 	y := y0 + 1
 	if roomy {
