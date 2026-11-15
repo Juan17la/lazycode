@@ -11,6 +11,7 @@ if (-not (Test-Path -LiteralPath $Bin -PathType Leaf)) { throw "Not a file: $Bin
 $path = Join-Path ([Environment]::GetFolderPath('Programs')) 'LazyCode.lnk'
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
 $shortcut.TargetPath = $Bin
+$shortcut.Arguments = '--pick' # The start window, which asks for a folder.
 $shortcut.WorkingDirectory = $env:USERPROFILE
 $shortcut.Description = 'A light code editor that runs in your terminal'
 $shortcut.Save()

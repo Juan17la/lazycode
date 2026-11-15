@@ -1,7 +1,7 @@
 #!/bin/sh
 # Creates the app icon on Linux and macOS (Q-50): searching for LazyCode in the
-# system's apps opens the default terminal running it. REL-1 calls this from the
-# install script.
+# system's apps opens the default terminal running it, on the start window that
+# asks for a folder (--pick). REL-1 calls this from the install script.
 #
 # Usage: install-icon.sh /absolute/path/to/lazycode
 set -eu
@@ -30,10 +30,11 @@ Linux)
 Type=Application
 Name=LazyCode
 Comment=A light code editor that runs in your terminal
-Exec="$exec_path"
+Exec="$exec_path" --pick
 Icon=utilities-terminal
 Terminal=true
-Categories=Development;TextEditor;
+Categories=Development;TextEditor;Utility;
+Keywords=code;editor;terminal;ai;
 EOF
 	echo "$dir/lazycode.desktop"
 	;;
@@ -56,7 +57,7 @@ Darwin)
 </plist>
 EOF
 	quoted=$(printf '%s' "$bin" | sed "s/'/'\\\\''/g")
-	printf "#!/bin/sh\nexec '%s'\n" "$quoted" >"$app/Contents/Resources/lazycode.command"
+	printf "#!/bin/sh\nexec '%s' --pick\n" "$quoted" >"$app/Contents/Resources/lazycode.command"
 	cat >"$app/Contents/MacOS/LazyCode" <<'EOF'
 #!/bin/sh
 exec open "$(dirname "$0")/../Resources/lazycode.command"

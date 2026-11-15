@@ -520,7 +520,7 @@ func TestHintsAreDroppedWhole(t *testing.T) {
 }
 
 func TestAFormSurvivesAStrayClick(t *testing.T) {
-	u := launch(t, t.TempDir())
+	u := start(t, nil) // start, not launch: launch alone would write the real settings.
 	u.run("project new")
 	u.wait("New project")
 	u.click(0, 12)

@@ -19,7 +19,8 @@ func main() {
 		fmt.Println(versionText())
 		return
 	}
-	if err := run(); err != nil {
+	pick := len(os.Args) == 2 && os.Args[1] == "--pick" // The app icon: start by choosing a folder.
+	if err := run(pick); err != nil {
 		fmt.Fprintln(os.Stderr, "lazycode:", err)
 		os.Exit(1)
 	}
@@ -53,11 +54,14 @@ func versionText() string {
 // harder rather than the limit breaking; scale it or sleep tabs if that shows up.
 const memoryLimit = 250 << 20
 
-func run() error {
+func run(pick bool) error {
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(memoryLimit)
 	}
 	dir, err := os.Getwd()
+	if pick || err != nil { // Opened from an icon, the folder it starts in means nothing.
+		dir, err = os.UserHomeDir()
+	}
 	if err != nil {
 		return err
 	}
@@ -74,5 +78,5 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	return app.Run(screen, projects, dir, startup, version)
+	return app.Run(screen, projects, dir, startup, version, pick)
 }

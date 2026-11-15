@@ -1149,7 +1149,7 @@ func TestMouseInASwitcher(t *testing.T) {
 	screen := &recordingScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8")}
 	u := &ui{t: t, screen: screen, dir: one, exited: make(chan error, 1)}
 	go func() {
-		u.exited <- Run(screen, []project.Project{{Name: "p", Dirs: []string{one, two}}}, one, "", "dev")
+		u.exited <- Run(screen, []project.Project{{Name: "p", Dirs: []string{one, two}}}, one, "", "dev", false)
 	}()
 	t.Cleanup(func() {
 		u.key(tcell.KeyCtrlBackslash)

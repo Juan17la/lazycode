@@ -12,6 +12,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - **Changes and review**: the files a chat's edits changed and the agent's todo list in the sidebar, each file's diff in the main area by turn, comments on a diff line sent to the agent, and Undo Turn.
 - **Parallel agents**: threads in their own worktree and branch (W), commit, merge back and open a pull request from the ◆ menu, and a terminal per thread in a drawer (Alt+T).
 
+- **Start window**: LazyCode's app icon (search for it in your system's apps) opens the default terminal on a window that waits for you to choose a folder: one of your projects', or any other with Open a folder…. `lazycode --pick` does the same from a terminal. The development install script now creates the icon too.
+
 ### Changed
 
 - AI tabs and the AI view moved from Code to Orchestrator. Alt+A switches modes instead of AI mode.
