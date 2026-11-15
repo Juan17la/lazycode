@@ -105,11 +105,13 @@ func (a *app) harness(name string) (session.Harness, bool) {
 
 // aiRow is one line of the AI tree: a project, a folder, or a session (with e set).
 type aiRow struct {
-	key   string // Folds the group: "p:" and the project's name, or "d:" and the folder.
-	label string
-	depth int
-	e     *sessionEntry
-	past  *session.Past // A History row.
+	key    string // Folds the group: "p:" and the project's name, or "d:" and the folder.
+	label  string
+	depth  int
+	e      *sessionEntry
+	past   *session.Past // A History row.
+	change *changedFile  // A Changes row (O4).
+	todo   *todo         // A Todo row.
 }
 
 // aiRows is the AI tree: every project's sessions, not shells, which stay in Code, under the folder each tool was opened in, newest
@@ -180,6 +182,7 @@ func (a *app) aiRows() []aiRow {
 			}
 		}
 	}
+	rows = append(rows, a.threadRows()...)
 	return append(rows, a.historyRows()...)
 }
 
@@ -484,6 +487,9 @@ func (a *app) doInSessionsView(action string) bool {
 			a.showPast(row.past)
 		case row.e != nil:
 			a.openEntry(row.e)
+		case row.change != nil:
+			a.openDiff(row.change)
+		case row.todo != nil:
 		default:
 			a.fold(row.key, !s.folded[row.key])
 		}
@@ -635,6 +641,10 @@ func (a *app) drawSessions(r rect) {
 		row := list[i]
 		y := y0 + i - top
 		x := r.x + 1 + 2*row.depth
+		if row.change != nil || row.todo != nil {
+			a.drawThreadRow(row, x, y, maxX, i == s.sel && focused)
+			continue
+		}
 		if p := row.past; p != nil {
 			style := pick(i == s.sel && focused, a.th.active, pick(s.past == p, a.th.primary, a.th.muted))
 			a.put(x, y, maxX, "◷ "+p.Title, style)

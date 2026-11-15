@@ -194,6 +194,8 @@ func (a *app) drawAIMode(st *dirState) {
 	case e == nil:
 		a.put(content.x+1, content.y+1, maxX, either(len(a.sessions.history) > 0, "No thread open. Enter on one in History reads it, and n starts one.", "No threads yet. n starts one, from the sidebar."), a.th.muted)
 		a.put(content.x+1, content.y+2, maxX, a.keyFor("ai.mode")+" goes back to Code.", a.th.muted)
+	case e.chat != nil && e.chat.diff != nil:
+		a.drawDiff(e, content)
 	case e.chat != nil:
 		a.drawChat(e, content)
 	case e.tab == nil || e.tab.term == nil:
