@@ -18,6 +18,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - A rule sets the menu bar and the status line apart from the panels, and border lines now join where they meet (┬ ├ ┼ ┴).
 - The menu bar shows the mode as a coloured label, spaces its menus out on wide windows, and keeps the project, folder and branch together on the right. Heavy rules frame both bars.
 - Orchestrator's sidebar counts the threads, shows when each started and when each past session was last used, colours its sections, and keeps the folder and today's date at its foot. A thread's title line shows its folder and when it started.
+- Terminal and Help open plain menus like the others. The terminals running here are under Terminal › Running Here…, and the tips under Help › Tips….
+- Picking a folder (Open Folder, Add Folder to Project) is a tree you open and close in place with → and ←, with its buttons in a row above it: Open or Add (S), Parent (U), Path… (P), Hidden (H) and Cancel (Esc).
 - Chats read as turns: your messages sit on their own shade with ❯, answers start with ●, tool calls stay together with their ✓ on the right, and past sessions are drawn the same way. The line under the composer shows the model as a label, the permission mode in its colour, and a context meter.
 
 ## [0.1.0] - 2026-11-13
