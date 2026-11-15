@@ -120,7 +120,7 @@ path = %q
 	d.wait("shop › shop-api")
 	d.wait("orders.go")
 
-	// 1. The editor: a file open, an AI session in the dock changing it, live.
+	// An AI session changes a file that is open in Code.
 	d.key(tcell.KeyCtrlP, tcell.ModCtrl)
 	d.typeText("orders.go")
 	d.enter()
@@ -131,13 +131,14 @@ path = %q
 	d.typeText("Agent")
 	d.enter()
 	d.wait("Done.")
-	shot("editor")
 
-	// 2. AI mode: every session, by project and folder.
-	d.alt('a')
-	d.wait("Agent")
+	// 1. Orchestrator: the new thread fills the window, beside every thread by project and folder.
 	shot("ai-mode")
+
+	// 2. Code, where it was left, with the lines the agent changed marked.
 	d.alt('a')
+	d.wait("func ListOrders")
+	shot("editor")
 
 	// 3. Git: what the agent changed, ready to stage and commit.
 	d.key(tcell.KeyCtrlSpace, tcell.ModCtrl)

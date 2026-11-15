@@ -326,7 +326,7 @@ func TestOutputThatPanicsTheEmulatorIsSurvived(t *testing.T) {
 }
 
 func TestToolsDontInheritClaudeVariables(t *testing.T) {
-	got := toolEnv([]string{"PATH=/bin", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli", "HOME=/h", "MYCLAUDE=kept"})
+	got := ToolEnv([]string{"PATH=/bin", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli", "HOME=/h", "MYCLAUDE=kept"})
 	want := []string{"PATH=/bin", "HOME=/h", "MYCLAUDE=kept"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("got %v", got)

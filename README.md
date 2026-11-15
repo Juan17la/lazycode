@@ -6,7 +6,7 @@
 [![Latest release](https://img.shields.io/github/v/release/Juan17la/lazycode?label=release)](https://github.com/Juan17la/lazycode/releases/latest)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
-![LazyCode with a Go file open, and an AI session in the dock below changing it. The two lines it added are marked in the margin.](docs/images/editor.png)
+![LazyCode in Code mode with a Go file open. The two lines an AI session added are marked in the margin.](docs/images/editor.png)
 
 ## What it is
 
@@ -29,7 +29,7 @@ Three ideas shape it:
 | **Editing** | Ordinary keys, like VS Code: multiple cursors, find and replace, undo, word wrap, mouse and drag |
 | **Languages** | Syntax colours for Go, Python, JavaScript, TypeScript, Rust, C, JSON, shell, HTML and CSS. Go to definition, rename and format through `gopls`, `pyright` and `typescript-language-server` |
 | **AI tools** | Claude Code, OpenCode and Codex out of the box, and any other command-line tool with a few lines of config |
-| **Terminals** | Terminal tabs and a dock under the code, for shells, servers and AI sessions |
+| **Terminals** | Terminal tabs and a dock under the code, for shells and servers. AI sessions have Orchestrator |
 | **Git** | Status, stage, commit, branches, merge, diffs and history. GitHub through `gh` |
 | **Extending** | Lua plugins, and a store of reviewed ones that are checked before they're added |
 | **Looks** | Twelve themes, including Gruvbox, Dracula, Nord, Tokyo Night and Catppuccin |
@@ -53,11 +53,11 @@ LazyCode doesn't try to replace either. If you want an IDE with a debugger and t
 
 The pictures below are drawn from the real app by a test ([`screenshots_test.go`](cmd/lazycode/screenshots_test.go)). The AI tool in them is a stand-in that plays a short task.
 
-### AI mode: every session in one place
+### Orchestrator: every AI session in one place
 
-Alt+A swaps the editor for all your AI sessions, grouped by project and folder, beside the one you used last. Alt+A again goes back to the code. You can start a session from anywhere with Alt+Shift+A, rename one with F2, and remove one from the list without touching the tool's own data.
+Alt+A, or the ◆ at the left of the menu bar, switches the whole window between **Code** and **Orchestrator**. Code is the editor, with no AI in it. Orchestrator gives the window to AI: the thread you used last fills it, and the sidebar lists every project's threads, grouped by project and folder. Alt+A again goes back to Code, where you left it. You can start a session from anywhere with Alt+Shift+A, rename one with F2, and remove one from the list without touching the tool's own data.
 
-![AI mode: the sessions list on the left grouped by project, and the selected session on the right.](docs/images/ai-mode.png)
+![Orchestrator: the threads in the sidebar grouped by project, and the open thread filling the rest of the window.](docs/images/ai-mode.png)
 
 ### Review and commit
 
@@ -111,7 +111,7 @@ To update, type `:update` inside LazyCode. It checks the checksum and replaces i
 
 1. Go to a project folder and run `lazycode`. The first run asks for a theme and auto-save, and offers to install language tools, showing each command before it runs. All of this can be skipped.
 2. Pick a file in the tree with the arrow keys and Enter, or press Ctrl+P and type its name.
-3. Press Alt+Shift+A and choose an AI tool. It opens in the dock under your code.
+3. Press Alt+Shift+A and choose an AI tool. It opens in Orchestrator, and Alt+A goes back to your code.
 4. Ask it for a change. Open files update as it writes them, with the changed lines marked.
 5. Press Alt+G to see the diff, then C to write a message and commit.
 
@@ -163,8 +163,8 @@ This is a free-time project. There is no guaranteed response time for issues or 
 | Split right, split below (or `:split`, `:split down`) | Alt+Shift+S, Alt+Shift+B | Ctrl+K then Shift+S, Shift+B |
 | Move to the next area: panels, splits and the dock | Alt+W or Alt+Tab, also inside a terminal | Ctrl+K then W |
 | Open or close the second panel | Ctrl+B | Ctrl+B |
-| Show the files (or `:sessions` for AI sessions in the panel) | Alt+E | Ctrl+K then E |
-| AI mode, in and out (or `:ai`): every session by project and folder, beside the tool you used last | Alt+A, also inside a terminal | Ctrl+K then A |
+| Show the files | Alt+E | Ctrl+K then E |
+| Code or Orchestrator (or `:ai`, and `:sessions` for its threads): every AI session by project and folder, beside the one you used last | Alt+A, also inside a terminal | Ctrl+K then A |
 | Show or hide the terminal dock (or `:dock`) | Alt+T | Ctrl+K then T |
 | New terminal, new AI session | Alt+Shift+T, Alt+Shift+A | Ctrl+K then Shift+T, Shift+A |
 | Search this directory (or `:search`) | Alt+F | Ctrl+K then F |
@@ -179,11 +179,11 @@ This is a free-time project. There is no guaranteed response time for issues or 
 | Reload the file tree | R | R |
 | Close the current tab (or `:close`) | Ctrl+W | Ctrl+W |
 
-Inside a terminal tab, every key goes to the tool except Ctrl+Space and Ctrl+\\ (leave), and the Alt keys for closing the tab, switching project or folder, moving between areas, moving the tab and AI mode (Alt+Q, Alt+P, Alt+D, Alt+W, Alt+V, Alt+A).
+Inside a terminal tab, every key goes to the tool except Ctrl+Space and Ctrl+\\ (leave), and the Alt keys for closing the tab, switching project or folder, moving between areas, moving the tab and Code or Orchestrator (Alt+Q, Alt+P, Alt+D, Alt+W, Alt+V, Alt+A).
 
 The mouse works too: click files, tabs, cursor positions and question answers, and scroll with the wheel. LazyCode takes the mouse to do this, so hold Shift to select text the terminal's own way.
 
-In the AI sessions view: Enter goes to a session or resumes it, N starts one, F2 renames it, and Delete takes it off the list without touching the tool's data.
+In Orchestrator's sidebar: Enter goes to a session or resumes it, N starts one, F2 renames it, and Delete takes it off the list without touching the tool's data. Under the threads, **History** lists the past sessions of Claude Code, Codex and OpenCode, from every project, including ones you never started here. Enter reads one in the main area, and Enter again resumes it as a thread. F forks it into a new thread, P pins it to the top, F2 renames it, Delete archives it, / searches every thread and past session, and R reads History again. LazyCode never writes to the tools' own files. Claude Code threads open as a **chat** in Orchestrator, drawn by LazyCode instead of the tool's screen: answers with highlighted code, each tool call on one line (click it, or Ctrl+O for all, to see its output), and permission requests in the chat (Y allows once, A always, N denies), and its questions too (a number picks an answer). Type in the composer at the bottom: @ completes a file, / one of the tool's commands, Up goes back through what you sent, Alt+Enter adds a line, and a message sent while it works waits its turn. Esc twice interrupts, Ctrl+R sends the last message again, and Shift+Tab changes the permission mode. The line under the composer shows the model, the mode, how much context is used and the cost. The ◆ menu changes the model, effort and mode, and **Open in Terminal** shows the same chat in the tool's own screen. While a chat runs, the sidebar also shows **Changes**, the files its edits changed, and **Todo**, the agent's list. Enter on a changed file shows its diff in the main area, over all the chat's turns, and T goes through them one turn at a time. C on a line of the diff asks for a comment and sends it to the agent with the line, and Esc goes back to the chat. **Undo Turn…** in the ◆ menu puts the files back to before a turn, after asking, and tells the agent with your next message. Only the edit tools' changes are seen, not what a command changes, and they're kept while the chat runs. W in the sidebar, or **New Thread in a Worktree…** in the ◆ menu, starts a thread on a new branch in its own folder, next to the repository's in `<repo>.worktrees`, so several agents can work on one repository at once; the thread's title shows its branch. From the ◆ menu a thread commits everything changed in its folder (**Commit Thread…**), merges its branch back into the folder it was made from once that's committed (**Merge Thread Back**), or pushes its branch and opens a pull request with gh (**Open Pull Request**). LazyCode never removes a worktree: `git worktree remove` does. Alt+T in Orchestrator opens the thread's own terminal in a drawer above the composer, in the thread's folder, and Alt+T again hides it; the shell keeps running.
 
 In the Git view: P pushes, L pulls, F fetches, S stages, U unstages, C commits, B switches branch, N makes a branch, M merges, X aborts a merge, O opens the file, and Enter opens a diff or commit.
 

@@ -22,7 +22,7 @@ func TestDeletedSessionsStayDeleted(t *testing.T) {
 	u.run("sessions")
 	u.wait("Fake 1")
 	u.key(tcell.KeyDelete)
-	u.wait("No sessions yet")
+	u.wait("No threads yet")
 
 	u.run("session hidden") // Delete removes it for good, so there's nothing to bring back.
 	u.wait("No hidden sessions in this project")

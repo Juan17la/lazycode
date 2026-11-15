@@ -23,8 +23,10 @@ func (a *app) do(action string) bool {
 		a.playCommand("")
 	case "ai.mode":
 		a.toggleAIMode()
-	case "view.sessions":
-		a.showView(viewAI)
+	case "view.sessions": // The threads, in Orchestrator's sidebar.
+		a.setOrchestrator(true)
+		a.tabFocused = false
+		a.selectASession()
 	case "view.files":
 		a.showView(viewFiles)
 	case "view.git":
@@ -50,6 +52,8 @@ func (a *app) do(action string) bool {
 			return true
 		}
 		a.message = a.keyFor("view.sessions") + " shows the sessions, where this removes one from the list."
+	case "panel.search", "session.fork", "session.pin", "session.worktree": // /, f, p and w in Orchestrator's sidebar.
+		a.message = a.keyFor("view.sessions") + " shows the threads, where this works."
 	case "project.switch":
 		a.openProjectHub(projectItems)
 	case "directory.switch":

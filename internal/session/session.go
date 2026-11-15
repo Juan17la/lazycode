@@ -23,19 +23,28 @@ type Harness struct {
 	Command    string   `toml:"command"`
 	StartArgs  []string `toml:"start_args"`
 	ResumeArgs []string `toml:"resume_args"`
+	ForkArgs   []string `toml:"fork_args"` // A new session from a past one, {from}, as {id} (O2).
 }
 
-// CanResume reports whether stopping this tool can be undone. Without it, a click starts a new
-// session (Q-59), and it never sleeps automatically (Q-77).
-func (h Harness) CanResume() bool { return len(h.ResumeArgs) > 0 }
+// CanResume reports whether stopping a session started here can be undone. A resume that needs an ID
+// needs a start that gave the tool one (Codex's doesn't). Without it, a click starts a new session
+// (Q-59), and it never sleeps automatically (Q-77).
+func (h Harness) CanResume() bool {
+	takesID := func(args []string) bool {
+		return slices.ContainsFunc(args, func(arg string) bool { return strings.Contains(arg, "{id") })
+	}
+	return len(h.ResumeArgs) > 0 && (!takesID(h.ResumeArgs) || takesID(h.StartArgs))
+}
 
 // Defaults returns the tools that open instantly. Claude Code and OpenCode's flags were tested
-// (M0-08). Codex's resume flags weren't, because it wasn't installed, so it has none.
+// (M0-08). Codex's weren't, because it wasn't installed: it can't be given an ID, so only its past
+// sessions resume, from History. OpenCode has no fork.
 func Defaults() []Harness {
 	return []Harness{
-		{Name: "Claude Code", Command: "claude", StartArgs: []string{"--session-id", "{id}"}, ResumeArgs: []string{"--resume", "{id}"}},
+		{Name: "Claude Code", Command: "claude", StartArgs: []string{"--session-id", "{id}"}, ResumeArgs: []string{"--resume", "{id}"},
+			ForkArgs: []string{"--resume", "{from}", "--fork-session", "--session-id", "{id}"}},
 		{Name: "OpenCode", Command: "opencode", StartArgs: []string{"--standalone", "--session", "ses_{id_hex}"}, ResumeArgs: []string{"--standalone", "--session", "ses_{id_hex}"}},
-		{Name: "Codex", Command: "codex"},
+		{Name: "Codex", Command: "codex", ResumeArgs: []string{"resume", "{id}"}, ForkArgs: []string{"fork", "{from}"}},
 	}
 }
 
@@ -55,13 +64,20 @@ func Merge(user []Harness) []Harness {
 // Args returns the command line for this tool. A tool that takes no ID starts fresh each time.
 func (h Harness) Args(id string, resume bool) []string {
 	args := h.StartArgs
-	if resume && h.CanResume() {
+	if resume && len(h.ResumeArgs) > 0 {
 		args = h.ResumeArgs
 	}
-	hexID := strings.ReplaceAll(id, "-", "")
+	return h.expand(args, id, "")
+}
+
+// Fork returns the command line for a new session id from the past session from.
+func (h Harness) Fork(from, id string) []string { return h.expand(h.ForkArgs, id, from) }
+
+func (h Harness) expand(args []string, id, from string) []string {
+	r := strings.NewReplacer("{id_hex}", strings.ReplaceAll(id, "-", ""), "{id}", id, "{from}", from)
 	out := []string{h.Command}
 	for _, arg := range args {
-		out = append(out, strings.NewReplacer("{id_hex}", hexID, "{id}", id).Replace(arg))
+		out = append(out, r.Replace(arg))
 	}
 	return out
 }
@@ -81,13 +97,23 @@ func NewID() (string, error) {
 
 // Session is what's saved about one. Removing a session only hides it (Q-60).
 type Session struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	Harness string    `json:"harness"`
-	Dir     string    `json:"directory"`
-	Hidden  bool      `json:"hidden,omitempty"`
-	Created time.Time `json:"created,omitzero"` // Orders the AI tree, newest first.
-	Used    time.Time `json:"used,omitzero"`    // AI mode comes back to the last one used.
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Harness string `json:"harness"`
+	Dir     string `json:"directory"`
+	Hidden  bool   `json:"hidden,omitempty"`
+	Pinned  bool   `json:"pinned,omitempty"` // Listed first.
+	Past    bool   `json:"past,omitempty"`   // Found in History, so the ID is the tool's own and resumes.
+	// A native chat's (O3), kept for when it starts again.
+	Mode     string `json:"mode,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Terminal bool   `json:"terminal,omitempty"` // Opened in the tool's own screen instead of as a chat.
+	// O5: a thread in its own worktree has its branch, and the folder it was made from, which it's listed under.
+	Worktree string    `json:"worktree,omitempty"`
+	Base     string    `json:"base,omitempty"`
+	Created  time.Time `json:"created,omitzero"` // Orders the AI tree, newest first.
+	Used     time.Time `json:"used,omitzero"`    // AI mode comes back to the last one used.
 }
 
 // Status is what a session is doing (doc 10).

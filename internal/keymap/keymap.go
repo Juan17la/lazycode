@@ -107,6 +107,7 @@ var defaults = map[Context]map[string]string{
 		"up": "tree.up", "down": "tree.down", "left": "tree.close", "right": "tree.open",
 		"enter": "tree.select", "tab": "tab.enter", "r": "tree.refresh", ":": "command.open",
 		"n": "panel.new", "f2": "lsp.rename", "delete": "session.hide", "ctrl+z": "tree.undo_delete",
+		"/": "panel.search", "f": "session.fork", "p": "session.pin", "w": "session.worktree",
 	},
 }
 
@@ -129,7 +130,7 @@ var Catalog = []Entry{
 	{"Show", "view.files", "Files"},
 	{"Show", "view.git", "Git"},
 	{"Show", "view.search", "Find in this folder"},
-	{"Show", "ai.mode", "AI mode, in and out"},
+	{"Show", "ai.mode", "Code or Orchestrator"},
 	{"Show", "view.terminal", "Terminal dock, show or hide"},
 	{"Show", "panel.toggle_second", "Second panel, open or close"},
 	{"Show", "view.wrap", "Word wrap, on or off"},

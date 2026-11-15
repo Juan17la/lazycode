@@ -42,6 +42,23 @@ func gitThen(job func(a *app)) func(a *app) {
 	}
 }
 
+// modeMenu is the first name in the bar, which shows the mode: Code or Orchestrator (D-47).
+const modeMenu = "mode"
+
+// minWidthForModeName is where the mode menu gives way to its ◆ alone, leaving room for where we are.
+const minWidthForModeName = 110
+
+// groupName is what the bar shows for a menu.
+func (a *app) groupName(g menuGroup) string {
+	if g.name != modeMenu {
+		return g.name
+	}
+	if w, _ := a.screen.Size(); w < minWidthForModeName {
+		return "◆"
+	}
+	return either(a.aiMode, "◆ Orchestrator", "◆ Code")
+}
+
 // menuBar is filled in by init, because its items call code that opens the menus.
 var menuBar []menuGroup
 
@@ -60,6 +77,28 @@ func init() {
 		{label: "Open Folder…", command: "dir open"},
 	}
 	menuBar = []menuGroup{
+		{modeMenu, []menuItem{
+			// The action is only for the hint, Alt+A: do runs first, so picking the mode you're in stays put.
+			{label: "Code", action: "ai.mode", do: func(a *app) { a.setOrchestrator(false) }, checked: func(a *app) bool { return !a.aiMode }},
+			{label: "Orchestrator", action: "ai.mode", do: func(a *app) { a.setOrchestrator(true) }, checked: func(a *app) bool { return a.aiMode }},
+			{},
+			{label: "Model…", do: func(a *app) { a.chooseModel() }},
+			{label: "Effort…", do: func(a *app) { a.chooseEffort() }},
+			{label: "Permission Mode…", do: func(a *app) { a.chooseMode() }},
+			{label: "Interrupt", do: func(a *app) {
+				if c := a.curChat(); c != nil {
+					a.interrupt(c)
+				}
+			}},
+			{label: "Undo Turn…", do: func(a *app) { a.chooseUndo() }},
+			{},
+			{label: "New Thread in a Worktree…", do: func(a *app) { a.chooseWorktreeTool() }},
+			{label: "Commit Thread…", do: func(a *app) { a.threadCommit() }},
+			{label: "Merge Thread Back", do: func(a *app) { a.threadMerge() }},
+			{label: "Open Pull Request", do: func(a *app) { a.threadPR() }},
+			{label: "Thread Terminal", action: "view.terminal", do: func(a *app) { a.toggleDrawer() }},
+			{label: "Open in Terminal", do: func(a *app) { a.toggleTerminal() }, checked: func(a *app) bool { return a.sessions.cur != nil && a.sessions.cur.Terminal }},
+		}, nil},
 		{"File", []menuItem{
 			{label: "New File…", action: "file.new"},
 			{label: "Open File by Name…", action: "file.open_by_name"},
@@ -125,8 +164,6 @@ func init() {
 			{label: "Files", action: "view.files"},
 			{label: "Search", action: "view.search"},
 			{label: "Git", action: "view.git"},
-			{label: "AI Sessions", command: "sessions"},
-			{label: "AI Mode", action: "ai.mode", checked: func(a *app) bool { return a.aiMode }},
 			{},
 			{label: "Terminal Dock", action: "view.terminal", checked: func(a *app) bool { return a.dockVisible(a.dir()) }},
 			{label: "Second Panel", action: "panel.toggle_second", checked: func(a *app) bool { return a.showSecond }},
@@ -254,7 +291,7 @@ func (a *app) openMenuBar(group int) {
 	}
 	x := 1
 	for _, g := range menuBar[:group] {
-		x += runewidth.StringWidth(g.name) + 1
+		x += runewidth.StringWidth(a.groupName(g)) + 1
 	}
 	a.menu = &openMenu{group: group, x: x, y: 1, items: menuBar[group].items}
 }
@@ -311,7 +348,7 @@ func (a *app) drawMenuBar(w int) {
 				style = a.pill("accent")
 			}
 			start := x
-			x = a.put(x, 0, w, group.name, style)
+			x = a.put(x, 0, w, a.groupName(group), style)
 			at := i
 			a.hits = append(a.hits, hit{area: rect{start, 0, x - start, 1}, click: func(int, int, tcell.ModMask) {
 				if a.menu != nil && a.menu.group == at {
@@ -511,6 +548,10 @@ func (a *app) openTerminalHub(items []menuItem) {
 				label, icon, _ := a.tabLabel(it)
 				rows = append(rows, modalRow{label: icon + " " + label, value: either(it.sess != nil && !it.sess.isShell, "AI", "terminal"), run: func() {
 					a.closeModal(false)
+					if p == st.ai {
+						a.openEntry(it.sess)
+						return
+					}
 					if p == st.dock {
 						a.dockHidden = false
 					}

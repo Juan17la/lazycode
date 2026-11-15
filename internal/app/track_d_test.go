@@ -20,6 +20,9 @@ import (
 
 // runFakeTool plays an AI tool: it shows its arguments, and how it's started says what it does.
 func runFakeTool(mode string) {
+	if mode == "claude" {
+		runFakeClaude()
+	}
 	fmt.Println("tool args:", strings.Join(os.Args[1:], " "))
 	fmt.Println("cwd:", filepath.Base(mustGetwd()))
 	if os.Getenv("CLAUDECODE") != "" {
@@ -77,7 +80,13 @@ resume_args = ["--resume", "{id}"]
 [[harness]]
 name = "Plain"
 command = %q
-`, tool, tool)})
+
+[[harness]]
+name = "Claude Code"
+command = %q
+start_args = ["--session-id", "{id}"]
+resume_args = ["--resume", "{id}"]
+`, tool, tool, tool)})
 }
 
 // startFake picks the fake tool in the session list.
@@ -102,11 +111,10 @@ func (u *ui) sendLine(text string) {
 func TestStartingASession(t *testing.T) {
 	u := withTool(t, "stay", nil)
 	u.run("sessions")
-	u.wait("No sessions yet")
+	u.wait("No threads yet")
 	u.press("n")
 	u.wait("Start a session")
-	u.wait("Claude Code") // The defaults are listed too (FR-5.2).
-	u.wait("Shell")       // And plain shells (FR-5.12).
+	u.wait("Claude Code") // The defaults are listed too (FR-5.2). Shells are Code's.
 	u.press("Fake")
 	u.key(tcell.KeyEnter)
 
@@ -147,7 +155,7 @@ func TestMissingToolIsMarkedAndSaysSo(t *testing.T) {
 	u.press("Ghost")
 	u.key(tcell.KeyEnter)
 	u.wait("can't find lazycode-no-such-tool")
-	u.wait("No sessions yet") // It isn't added to the list.
+	u.wait("No threads yet") // It isn't added to the list.
 }
 
 func TestRenameAndHide(t *testing.T) {
@@ -167,7 +175,7 @@ func TestRenameAndHide(t *testing.T) {
 
 	u.key(tcell.KeyDelete)
 	u.wait("deleted from the list. The tool still has its chat")
-	u.wait("No sessions yet")
+	u.wait("No threads yet")
 	u.waitCount("auth rewrite", 1) // Only in the message: its tab stops with it.
 }
 
@@ -257,52 +265,33 @@ func TestExitedSessionKeepsItsTabThenSleeps(t *testing.T) {
 	u.wait("exited with code 9")
 	u.run("sessions")
 	u.wait("✗ Fake 1")
-	u.alt('e')
-	u.key(tcell.KeyCtrlW)
-	u.wait("No tabs here.")
-	u.run("sessions")
+	u.key(tcell.KeyCtrlW) // Closes the shown thread's tab, from the sidebar.
 	u.wait("○ Fake 1")
 }
 
-func TestShellsAreListedAndGoWithTheirTab(t *testing.T) {
+func TestShellsStayInCode(t *testing.T) {
 	u := withTool(t, "stay", nil)
 	tool, _ := os.Executable()
 	u.run("term " + tool)
 	u.wait("tool args:")
 	name := strings.TrimSuffix(filepath.Base(tool), filepath.Ext(tool))
+	u.wait("❯ " + name) // In Code's dock.
 	u.key(tcell.KeyCtrlBackslash)
 	u.run("sessions")
+	u.wait("No threads yet") // And not a thread.
+	u.alt('a')
 	u.wait("❯ " + name)
-	u.alt('e')
-	u.key(tcell.KeyCtrlW)
-	u.run("sessions")
-	u.wait("No sessions yet")
 }
 
 func TestViewsInPanels(t *testing.T) {
 	u := withTool(t, "stay", map[string]string{"a.txt": "x"})
 	u.wait("a.txt")
-	u.run("sessions")
-	u.wait("No sessions yet")
+	u.run("sessions") // The threads are Orchestrator's, in place of Code.
+	u.wait("No threads yet")
 	u.waitGone("a.txt")
-	u.clickOn("▤") // A click on an icon brings the view forward.
+	u.alt('e') // A Code view goes back to Code.
 	u.wait("a.txt")
-	u.run("sessions")
-	u.wait("No sessions yet")
-	u.alt('e')
-	u.wait("a.txt")
-
-	// With a window wide enough, the AI view can have its own panel, beside Files.
-	u.screen.SetSize(120, 30)
-	u.post(tcell.NewEventResize(120, 30))
-	u.run("sessions")
-	u.run("view")
-	u.wait("a.txt")
-	u.wait("No sessions yet")
-	u.key(tcell.KeyCtrlB) // Closing the panel can't lose it.
-	u.wait("Files")
-	u.run("sessions")
-	u.wait("No sessions yet")
+	u.waitGone("No threads yet")
 }
 
 // Status and sleep, with the clock passed in, so that tests don't wait half an hour.
@@ -340,14 +329,14 @@ func sessionApp(t *testing.T) (*app, *sessionEntry, *sent) {
 	t.Cleanup(screen.Fini)
 	a := newApp(screen, []project.Project{{Name: "p", Dirs: []string{dir}}}, dir, "")
 	t.Cleanup(func() { close(a.done); a.closeAllTabs() })
-	a.cfg.Harness = []session.Harness{{Name: "Fake", Command: tool, ResumeArgs: []string{"--resume", "{id}"}}}
+	a.cfg.Harness = []session.Harness{{Name: "Fake", Command: tool, StartArgs: []string{"--session-id", "{id}"}, ResumeArgs: []string{"--resume", "{id}"}}}
 	notices := &sent{}
 	a.sessions.send = notices.add
 	a.sessions.cpuOf = func(int) (time.Duration, error) { return 0, nil }
 	e := &sessionEntry{Session: session.Session{ID: "11111111-2222-4333-8444-555555555555", Name: "Fake 1", Harness: "Fake", Dir: dir}}
 	a.sessions.entries = append(a.sessions.entries, e)
 	h, _ := a.harness("Fake")
-	if !a.launch(e, h, false) {
+	if !a.launch(e, h, h.Args(e.ID, false), false) {
 		t.Fatal(a.message)
 	}
 	waitText(t, e.tab.term, "tool args")
@@ -472,9 +461,7 @@ func TestResizeIsntTakenForWork(t *testing.T) {
 
 // hideTab makes sure the session's tab isn't on screen, which a sleeping session needs.
 func hideTab(a *app, e *sessionEntry) {
-	st, p := a.findTab(e.tab)
-	st.focus = p
-	p.cur = len(p.tabs) // No current tab, so it's hidden.
+	a.setOrchestrator(false) // Code never shows an AI tab.
 }
 
 func TestSleepingFollowsTheRules(t *testing.T) {

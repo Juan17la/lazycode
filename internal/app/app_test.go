@@ -16,6 +16,7 @@ import (
 	"github.com/Juan17la/lazycode/internal/editor"
 	"github.com/Juan17la/lazycode/internal/keymap"
 	"github.com/Juan17la/lazycode/internal/project"
+	"github.com/Juan17la/lazycode/internal/session"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -23,6 +24,7 @@ import (
 // that dies with unsaved work.
 func TestMain(m *testing.M) {
 	askFirstQuestions = false
+	readHistory = func([]string) []session.Past { return nil } // Never the real tools' files.
 	if mode := os.Getenv("LAZYCODE_TEST_TOOL"); mode != "" {
 		runFakeTool(mode)
 	}
@@ -977,20 +979,18 @@ func TestSecondPanel(t *testing.T) {
 	u.key(tcell.KeyCtrlB)
 	u.waitGone("No views here")
 
-	// :view moves Files over, and opens the panel for it. The AI view stays in the first.
+	// :view moves Files over, and opens the panel for it, leaving the first with nothing.
 	u.run("view")
-	u.wait("No sessions yet")
+	u.wait("No views here")
 	u.wait("a.txt")
-	u.waitGone("No views here")
 	u.run("view")
 	u.wait("a.txt")
-	u.waitGone("No sessions yet")
 
 	// Closing the panel holding Files brings the view back.
 	u.run("view")
-	u.wait("No sessions yet")
+	u.wait("No views here")
 	u.key(tcell.KeyCtrlB)
-	u.waitGone("No sessions yet")
+	u.waitGone("No views here")
 	u.wait("Files")
 	u.wait("a.txt")
 }

@@ -30,7 +30,8 @@ func TestSessionRowXDeletesIt(t *testing.T) {
 	u.startFake()
 	u.key(tcell.KeyCtrlBackslash)
 	u.run("sessions")
-	_, y := u.find("✻ Fake 1")
+	_, y := u.find("▾ test") // The thread is the row under its project, in the sidebar.
+	y++
 	u.click(u.dividerAt(y)-2, y) // The × at the end of the row.
-	u.wait("No sessions yet")
+	u.wait("No threads yet")
 }

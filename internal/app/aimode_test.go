@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,19 +14,18 @@ import (
 
 func TestAIModeTogglesAndComesBack(t *testing.T) {
 	u := withTool(t, "stay", map[string]string{"a.txt": "x"})
-	u.startFake()
-
-	u.alt('a') // From inside the tool, into AI mode, still in the tool.
-	u.wait("AI sessions")
+	u.startFake() // A new thread opens in Orchestrator, in the tool.
+	u.wait("Threads")
 	u.sendLine("hello")
 	u.wait("got: hello")
 
-	u.alt('a') // Out to the editor, with the tool back in the dock.
+	u.alt('a') // Out to Code, which shows no AI.
 	u.wait("Editor")
-	u.waitGone("AI sessions")
+	u.waitGone("Threads")
+	u.waitGone("Fake 1")
 
 	u.alt('a') // And back, into the same tool, ready to type.
-	u.wait("AI sessions")
+	u.wait("Threads")
 	u.sendLine("again")
 	u.wait("got: again")
 
@@ -37,13 +38,13 @@ func TestAIModeTogglesAndComesBack(t *testing.T) {
 func TestAIModeWithNoSessions(t *testing.T) {
 	u := withTool(t, "stay", nil)
 	u.alt('a')
-	u.wait("No sessions yet. n starts one")
+	u.wait("No threads yet. n starts one")
 	u.press("n")
 	u.wait("Start a session")
 	u.press("Fake")
 	u.key(tcell.KeyEnter)
 	u.wait("tool args: --session-id")
-	u.wait("AI sessions") // Still in AI mode, showing the new one.
+	u.wait("Threads") // Still in AI mode, showing the new one.
 }
 
 func TestAITreeGroupsByProjectAndFolder(t *testing.T) {
@@ -78,5 +79,46 @@ func TestAITreeGroupsByProjectAndFolder(t *testing.T) {
 	a.selectEntry(a.sessions.entries[2]) // front, folded away: it unfolds.
 	if row, _ := a.selected(a.aiRows()); row.label != "front" || row.e == nil {
 		t.Fatalf("selected %+v", row)
+	}
+}
+
+func TestHistoryReadsThenResumes(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "past-1.jsonl")
+	os.WriteFile(file, []byte(`{"type":"user","message":{"role":"user","content":"Fix the login"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The cookie was late."}]}}
+`), 0o644) //nolint:errcheck // Read back below.
+	old := readHistory
+	t.Cleanup(func() { readHistory = old })
+	readHistory = func(dirs []string) []session.Past {
+		return []session.Past{{Harness: "Fake", ID: "past-1", Title: "Fix the login", Dir: dirs[0], Path: file, Updated: time.Now()}}
+	}
+	u := withTool(t, "stay", nil)
+	u.alt('a')
+	u.wait("History (1)")
+	u.key(tcell.KeyEnter) // Unfold it.
+	u.wait("◷ Fix the login")
+	u.key(tcell.KeyDown)
+	u.key(tcell.KeyEnter) // Read it.
+	u.wait("The cookie was late.")
+	u.wait("Enter in the sidebar resumes it")
+	u.key(tcell.KeyEnter) // Resume it, as a thread of its own.
+	u.wait("tool args: --resume past-1")
+	u.waitGone("History (1)")
+
+	u.key(tcell.KeyCtrlBackslash) // Archived: off the list, and not back in History.
+	u.key(tcell.KeyDelete)
+	u.wait("is deleted from the list")
+	u.waitGone("◷ Fix the login")
+	u.waitGone("History (1)")
+}
+
+func TestPinnedThreadsComeFirst(t *testing.T) {
+	a, first, _ := sessionApp(t)
+	first.Created = time.Now().Add(-time.Hour)
+	newer := &sessionEntry{Session: session.Session{Name: "newer", Dir: first.Dir, Created: time.Now()}}
+	a.sessions.entries = append(a.sessions.entries, newer)
+	a.pinRow(aiRow{e: first})
+	if rows := a.aiRows(); rows[1].e != first || rows[2].e != newer {
+		t.Fatalf("pinned isn't first: %+v", rows)
 	}
 }

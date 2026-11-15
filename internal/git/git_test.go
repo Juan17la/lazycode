@@ -559,3 +559,13 @@ func TestNeedsTerminal(t *testing.T) {
 		t.Error("other failures aren't")
 	}
 }
+
+func TestDiffText(t *testing.T) {
+	text, err := DiffText(context.Background(), []byte("a\nb\nc\n"), []byte("a\nB\nc\n"))
+	if err != nil || !strings.HasPrefix(text, "@@") || !strings.Contains(text, "-b\n+B\n") {
+		t.Fatalf("got %q, %v", text, err)
+	}
+	if text, err := DiffText(context.Background(), []byte("same"), []byte("same")); err != nil || text != "" {
+		t.Fatalf("same: got %q, %v", text, err)
+	}
+}
