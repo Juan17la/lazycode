@@ -32,8 +32,12 @@ const (
 type sessionEntry struct {
 	session.Session
 	isShell     bool
-	tab         *tabItem // Nil while it's sleeping, or shown as a chat.
-	chat        *chat    // A native thread's, while it runs (O3).
+	tab         *tabItem  // Nil while it's sleeping, or shown as a chat.
+	chat        *chat     // A native thread's, while it runs (O3).
+	drawer      *term.Tab // The thread's terminal, in a drawer (O5).
+	drawerOn    bool
+	drawerW     int
+	drawerH     int
 	status      session.Status
 	resumedAt   time.Time
 	seenOutput  time.Time // Output up to here has been looked at, or reported.
@@ -58,6 +62,7 @@ type sessionList struct {
 	past        *session.Past
 	turns       []session.Turn
 	scroll      int
+	inDrawer    bool // The shown thread's drawer has the keys, not its chat or tool.
 	send        func(title, body string)
 	cpuOf       func(pid int) (time.Duration, error)
 }
@@ -128,7 +133,7 @@ func (a *app) aiRows() []aiRow {
 		g := &group{name: p.Name, of: map[string][]*sessionEntry{}}
 		for _, dir := range p.Dirs {
 			for _, e := range a.sessions.entries {
-				if !e.Hidden && !e.isShell && !placed[e] && inDir(dir, e.Dir) {
+				if !e.Hidden && !e.isShell && !placed[e] && inDir(dir, e.home()) {
 					placed[e] = true
 					g.of[dir] = append(g.of[dir], e)
 				}
@@ -142,10 +147,10 @@ func (a *app) aiRows() []aiRow {
 	other := &group{name: "Other folders", of: map[string][]*sessionEntry{}}
 	for _, e := range a.sessions.entries {
 		if !e.Hidden && !e.isShell && !placed[e] {
-			if len(other.of[e.Dir]) == 0 {
-				other.dirs = append(other.dirs, e.Dir)
+			if len(other.of[e.home()]) == 0 {
+				other.dirs = append(other.dirs, e.home())
 			}
-			other.of[e.Dir] = append(other.of[e.Dir], e)
+			other.of[e.home()] = append(other.of[e.home()], e)
 		}
 	}
 	groups = append(groups, other)
@@ -226,7 +231,7 @@ func (a *app) selectASession() {
 func (a *app) inProject(hidden bool) []*sessionEntry {
 	var out []*sessionEntry
 	for _, e := range a.sessions.entries {
-		if e.Hidden == hidden && slices.ContainsFunc(a.projects[a.project].Dirs, func(dir string) bool { return inDir(dir, e.Dir) }) {
+		if e.Hidden == hidden && slices.ContainsFunc(a.projects[a.project].Dirs, func(dir string) bool { return inDir(dir, e.home()) }) {
 			out = append(out, e)
 		}
 	}
@@ -332,20 +337,7 @@ func (a *app) openSessionPicker() {
 }
 
 // startSession runs a new session of a tool in the active directory.
-func (a *app) startSession(h session.Harness) {
-	dir := a.dirPath()
-	id, err := session.NewID()
-	if err != nil {
-		a.message = err.Error()
-		return
-	}
-	e := &sessionEntry{Session: session.Session{ID: id, Name: a.nextName(h.Name), Harness: h.Name, Dir: dir, Created: time.Now()}}
-	if a.startThread(e, h) {
-		a.sessions.entries = append(a.sessions.entries, e)
-		a.saveSessions()
-		a.selectEntry(e)
-	}
-}
+func (a *app) startSession(h session.Harness) { a.startSessionIn(h, a.dirPath(), "", "") }
 
 func (a *app) nextName(tool string) string {
 	for n := 1; ; n++ {
@@ -400,8 +392,8 @@ func (a *app) launch(e *sessionEntry, h session.Harness, args []string, resume b
 // switches there first (doc 10).
 func (a *app) openEntry(e *sessionEntry) {
 	a.enterOrchestrator()
-	if !inDir(a.dirPath(), e.Dir) {
-		a.moveToPath(e.Dir)
+	if !inDir(a.dirPath(), e.home()) {
+		a.moveToPath(e.home())
 	}
 	if e.chat != nil {
 		e.Used, a.sessions.cur, a.sessions.past = time.Now(), e, nil
@@ -523,6 +515,8 @@ func (a *app) doInSessionsView(action string) bool {
 		}
 	case "panel.search":
 		a.searchThreads()
+	case "session.worktree":
+		a.chooseWorktreeTool()
 	case "move.page_up", "move.page_down":
 		s.scroll += pick(action == "move.page_up", -1, 1) * 20
 	default:
@@ -586,6 +580,7 @@ func (a *app) hideEntry(e *sessionEntry) {
 		s.cur = nil
 	}
 	e.stopChat()
+	e.closeDrawer()
 	if e.tab != nil {
 		if st, p := a.findTab(e.tab); st != nil {
 			a.removeTab(st, p, e.tab)

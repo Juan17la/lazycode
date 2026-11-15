@@ -107,7 +107,7 @@ func (a *app) doInAIMode(action string) bool {
 	switch action {
 	case "focus.next", "tab.enter": // There are two areas: the tree and the tool.
 		if a.tabFocused {
-			a.tabFocused = false
+			a.tabFocused, a.sessions.inDrawer = false, false
 		} else if a.agentTab() != nil || a.curChat() != nil {
 			a.enterTab()
 		}
@@ -115,7 +115,9 @@ func (a *app) doInAIMode(action string) bool {
 		a.stepSession(-1)
 	case "tab.next":
 		a.stepSession(1)
-	case "split.right", "split.down", "view.move", "file.new", "view.terminal", "terminal.new":
+	case "view.terminal": // The thread's own terminal, in a drawer (O5).
+		a.toggleDrawer()
+	case "split.right", "split.down", "view.move", "file.new", "terminal.new":
 		a.setOrchestrator(false)
 		return false // Code things, done in Code.
 	default:
@@ -186,7 +188,10 @@ func (a *app) drawAIMode(st *dirState) {
 	}
 	x := a.put(right.x+1, right.y, maxX, title, a.th.primary)
 	if e != nil {
-		a.put(x, right.y, maxX, "  "+filepath.Base(e.Dir), a.th.muted)
+		x = a.put(x, right.y, maxX, "  "+filepath.Base(e.home()), a.th.muted)
+		if e.Worktree != "" {
+			a.put(x, right.y, maxX, "  ⎇ "+e.Worktree, a.th.accent)
+		}
 	}
 	a.fillBorder(rect{right.x, right.y + 1, right.w, 1}, a.th.border)
 	content := rect{right.x, right.y + 2, right.w, max(0, right.h-2)}
@@ -202,10 +207,14 @@ func (a *app) drawAIMode(st *dirState) {
 		a.put(content.x+1, content.y+1, maxX, e.Name+" is asleep, and Enter in the tree resumes it.", a.th.muted)
 	default:
 		it := e.tab
+		if dh := e.drawerHeight(content.h); dh > 0 {
+			content.h -= dh
+			a.drawDrawer(e, rect{content.x, content.y + content.h, content.w, dh})
+		}
 		a.fitTerm(it, content)
 		it.term.Draw(a.screen, content.x, content.y, content.w, content.h)
 		a.paintTermSelection(it)
-		if x, y, visible := it.term.Cursor(); visible && a.tabFocused && a.overlayFree() {
+		if x, y, visible := it.term.Cursor(); visible && a.tabFocused && !a.drawerFocused() && a.overlayFree() {
 			a.screen.ShowCursor(content.x+x, content.y+y)
 		}
 		if owner, p := a.findTab(it); owner == st {

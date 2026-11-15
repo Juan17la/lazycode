@@ -226,6 +226,16 @@ func Merge(ctx context.Context, root, name string) (string, error) {
 	return write(ctx, root, "merge", "--no-edit", name)
 }
 
+// AddWorktree makes a new branch at the current commit, checked out in its own folder at path, so
+// another agent can work on the repository at the same time.
+func AddWorktree(ctx context.Context, root, path, branch string) error {
+	if err := ValidName(ctx, root, branch); err != nil {
+		return err
+	}
+	_, err := write(ctx, root, "worktree", "add", "-b", branch, "--", path)
+	return err
+}
+
 // MergeAbort gives up an unfinished merge, which puts back what the files held before it.
 func MergeAbort(ctx context.Context, root string) error {
 	_, err := write(ctx, root, "merge", "--abort")

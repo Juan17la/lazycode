@@ -91,6 +91,12 @@ func init() {
 				}
 			}},
 			{label: "Undo Turn…", do: func(a *app) { a.chooseUndo() }},
+			{},
+			{label: "New Thread in a Worktree…", do: func(a *app) { a.chooseWorktreeTool() }},
+			{label: "Commit Thread…", do: func(a *app) { a.threadCommit() }},
+			{label: "Merge Thread Back", do: func(a *app) { a.threadMerge() }},
+			{label: "Open Pull Request", do: func(a *app) { a.threadPR() }},
+			{label: "Thread Terminal", action: "view.terminal", do: func(a *app) { a.toggleDrawer() }},
 			{label: "Open in Terminal", do: func(a *app) { a.toggleTerminal() }, checked: func(a *app) bool { return a.sessions.cur != nil && a.sessions.cur.Terminal }},
 		}, nil},
 		{"File", []menuItem{
