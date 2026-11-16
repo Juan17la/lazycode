@@ -100,6 +100,7 @@ func init() {
 			}},
 			{label: "Undo Turn…", do: func(a *app) { a.chooseUndo() }},
 			{},
+			{label: "Pipeline", do: func(a *app) { a.showPipeline() }, checked: func(a *app) bool { return a.pipeOn() }},
 			{label: "New Thread in a Worktree…", do: func(a *app) { a.chooseWorktreeTool() }},
 			{label: "Commit Thread…", do: func(a *app) { a.threadCommit() }},
 			{label: "Merge Thread Back", do: func(a *app) { a.threadMerge() }},

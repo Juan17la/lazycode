@@ -117,6 +117,27 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 21. **Terminal per thread** in a drawer above the composer, in the thread's folder, for servers and tests.
 22. **Notifications** when a thread finishes or needs you (exists already, moves over).
 
+### Pipelines
+
+23. **A pipeline of agents** (◆ › Pipeline), shown in the main area when no thread is open, as boxes joined by wires:
+
+```text
+◇ Plan        ⚒ Implement ×2  ⚗ Test        ✎ Document    ≡ Report
+              ╭─ Implement 1 ╮
+           ┌─▶│ ◐ working    │──┐
+╭─ Plan ─╮ │  ╰──────────────╯  │  ╭─ Test ─╮     ╭─ Docs ─╮     ╭─ Report ╮
+│ ✓ done │─┤                    ├─▶│ ○ wait │────▶│ ○ wait │────▶│ ○ wait  │
+╰────────╯ │  ╭─ Implement 2 ╮  │  ╰────────╯     ╰────────╯     ╰─────────╯
+           └─▶│ ● needs you  │──┘
+              ╰──────────────╯
+```
+
+   Set up: ←→ picks a stage, Enter writes Plan's prompt or another stage's rules, + and - set its agents (1 to 5; Document can be 0, which skips it), m the agents' permission mode (acceptEdits by default), r runs it.
+
+   Run: Plan writes a plan split into one part per implementation agent, and you approve it, re-roll it, or re-roll it with a note. The implementation agents each take their part, at the same time, in the same folder. The test agents share the test rules and end with `VERDICT: PASS` or `VERDICT: FAIL`. If any fails you choose Correct (their reports go back to Implement, then Test again) or Stop. Then Document, if it has agents, and you approve the work or re-roll it with a note, which goes back to Implement. Report writes the final report. Esc on a decision leaves it for later: d asks again.
+
+   Every agent is an ordinary Claude Code thread, so approvals, changes and undo work as in any thread, and Enter on its box opens it. A pipeline isn't saved; its threads are. n after it ends sets up a new one with the same settings. The agents of a stage share a folder; a worktree each is the upgrade if they get in each other's way.
+
 ### Not planned
 
 - Running models or holding API keys. The tools do that.

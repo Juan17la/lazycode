@@ -252,6 +252,9 @@ func (a *app) chatEvent(e *sessionEntry, ev agent.Event) {
 			return
 		}
 		e.status = session.Running
+		if a.pipeDone(e) {
+			return
+		}
 		if !viewing {
 			e.status = session.Attention
 			a.sessions.send(e.Name, "Finished")
@@ -259,6 +262,7 @@ func (a *app) chatEvent(e *sessionEntry, ev agent.Event) {
 	case agent.Exited:
 		c.drv, c.busy = nil, false
 		e.status = session.Exited
+		a.pipeDone(e)
 		add(&chatItem{kind: ciError, text: "Claude Code stopped. " + either(ev.Text == "", "", ev.Text+" ") + "Enter in the sidebar starts it again."})
 	}
 }

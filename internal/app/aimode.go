@@ -73,7 +73,7 @@ func (a *app) setOrchestrator(on bool) {
 // aiSync keeps AI mode and the focused tab in step. A session that gets focus is the one shown, and a
 // file that gets it (opened by name, say) belongs to the editor, so AI mode ends.
 func (a *app) aiSync() {
-	if !a.aiMode || !a.tabFocused || a.curChat() != nil { // The composer has the keys.
+	if !a.aiMode || !a.tabFocused || a.curChat() != nil || a.pipeOn() { // The composer has the keys.
 		return
 	}
 	switch it := a.tab(); {
@@ -99,6 +99,10 @@ func (a *app) agentTab() *tabItem {
 
 // enterTab focuses the agentTab.
 func (a *app) enterTab() {
+	if a.pipeOn() {
+		a.tabFocused = true
+		return
+	}
 	if a.aiMode {
 		a.openEntry(a.sessions.cur)
 		return
@@ -112,7 +116,7 @@ func (a *app) doInAIMode(action string) bool {
 	case "focus.next", "tab.enter": // There are two areas: the tree and the tool.
 		if a.tabFocused {
 			a.tabFocused, a.sessions.inDrawer = false, false
-		} else if a.agentTab() != nil || a.curChat() != nil {
+		} else if a.agentTab() != nil || a.curChat() != nil || a.pipeOn() {
 			a.enterTab()
 		}
 	case "tab.previous":
@@ -171,6 +175,10 @@ func (a *app) drawAIMode(st *dirState) {
 	}
 	a.drawSidebarFrame(left, style)
 
+	if a.pipeOn() {
+		a.drawPipe(right)
+		return
+	}
 	e := a.sessions.cur
 	maxX := right.x + right.w
 	if p := a.sessions.past; p != nil && e == nil {

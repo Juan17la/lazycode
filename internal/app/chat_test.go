@@ -76,6 +76,9 @@ func runFakeClaude() {
 			say(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"make test"}}}`)
 		case m.Type == "user" && m.Message.Content == "slow":
 			say(`{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"thinking hard"}}}`)
+		case m.Type == "user" && strings.HasPrefix(m.Message.Content, "You are test agent"):
+			say(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"all checks ran\nVERDICT: PASS"}]}}`)
+			say(`{"type":"result","subtype":"success"}`)
 		case m.Type == "user":
 			out.Encode(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "echo: " + m.Message.Content}},
 				"usage": map[string]int{"input_tokens": 50000}}}) //nolint:errcheck // Stdout.
