@@ -8,6 +8,7 @@ import (
 
 func TestPipeline(t *testing.T) {
 	u := withTool(t, "claude", nil)
+	u.screen.SetSize(170, 45)
 	u.alt('a')
 	u.clickOn("◆")
 	u.clickOn("Pipeline")
@@ -16,23 +17,36 @@ func TestPipeline(t *testing.T) {
 	u.wait("The prompt, for Plan:")
 	u.sendLine("count calls")
 	u.key(tcell.KeyRight)
-	u.press("+") // Two implementation agents.
-	u.waitCount("○ w…", 6)
+	u.press("+") // Two implementation agents, the second at its own effort and on its own task.
+	u.press("e")
+	u.wait("Effort")
+	u.press("high")
+	u.key(tcell.KeyEnter)
+	u.wait("default · high")
+	u.key(tcell.KeyEnter)
+	u.wait("task (optional)")
+	u.sendLine("the counter")
+	u.press("a") // A second Test column after Implement.
+	u.wait("Add a column after Implement")
+	u.press("Test")
+	u.key(tcell.KeyEnter)
+	u.wait("Test 2")
 	u.press("r")
 	u.wait("The plan is ready")
 	u.wait("echo: You are the planning agent")
+	u.wait("- Part 2: the counter")
 	u.press("a")
-	u.wait("Approve it for the report?") // Both implemented, the test passed, the docs were written.
-	u.wait("✓ p…│") // The test agent passed.
+	u.wait("Approve it for the report?") // Both implemented, both tests passed, the docs were written.
+	u.waitCount("✓ pass", 2)
 	u.press("a")
 	u.wait("Done")
 	u.wait("echo: You are the reporting agent")
-	for range 3 { // Every agent is a thread of its own: Enter on one opens it.
+	for range 4 { // Every agent is a thread of its own: Enter on one opens it.
 		u.key(tcell.KeyLeft)
 	}
 	u.key(tcell.KeyDown)
 	u.key(tcell.KeyEnter)
-	u.wait("Pipeline Implement 2")
+	u.wait("Pipeline Implement #2")
 }
 
 func TestVerdictAndJunctions(t *testing.T) {

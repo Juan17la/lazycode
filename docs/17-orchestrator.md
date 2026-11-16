@@ -119,24 +119,30 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 
 ### Pipelines
 
-23. **A pipeline of agents** (◆ › Pipeline), shown in the main area when no thread is open, as boxes joined by wires:
+23. **A pipeline of agents** (◆ › Pipeline), shown in the main area when no thread is open, as columns of agent boxes joined by wires, each column with its constraints in a card under it:
 
 ```text
-◇ Plan        ⚒ Implement ×2  ⚗ Test        ✎ Document    ≡ Report
-              ╭─ Implement 1 ╮
-           ┌─▶│ ◐ working    │──┐
-╭─ Plan ─╮ │  ╰──────────────╯  │  ╭─ Test ─╮     ╭─ Docs ─╮     ╭─ Report ╮
-│ ✓ done │─┤                    ├─▶│ ○ wait │────▶│ ○ wait │────▶│ ○ wait  │
-╰────────╯ │  ╭─ Implement 2 ╮  │  ╰────────╯     ╰────────╯     ╰─────────╯
-           └─▶│ ● needs you  │──┘
-              ╰──────────────╯
+◇ Plan             ⚒ Implement ×3     ⚗ Test ×2          ✎ Document         ≡ Report    [+ column]
+               ╭─ Implement #1 ─╮
+             ┌▶│ ◐ working      │─┐  ╭─ Test #1 ──────╮
+             │ │ opus · high    │ ├─▶│ ○ waiting      │─┐
+╭─ Plan ───╮ │ ╰────────────────╯ │  │ sonnet         │ │  ╭─ Document ─╮   ╭─ Report ─╮
+│ ✓ done   │─┼▶╭─ Implement #2 ─╮ │  ╰────────────────╯ ├─▶│ ○ waiting  │──▶│ ○ waiting│
+│ opus     │ │ │ ● needs you    │─┤  ╭─ Test #2 ──────╮ │  ╰────────────╯   ╰──────────╯
+╰──────────╯ │ ╰────────────────╯ ├─▶│ ○ waiting      │─┘
+             └▶╭─ Implement #3 ─╮ │  │ haiku · low    │
+               │ ◐ working      │─┘  ╰────────────────╯
+               ╰────────────────╯
+╭─ Prompt ─╮   ╭─ Constraints ──╮    ╭─ Constraints ──╮    ...
+│ Add a…   │   │ Use node 20    │    │ 100 users/s    │
+╰──────────╯   ╰────────────────╯    ╰────────────────╯
 ```
 
-   Set up: ←→ picks a stage, Enter writes Plan's prompt or another stage's rules, + and - set its agents (1 to 5; Document can be 0, which skips it), m the agents' permission mode (acceptEdits by default), r runs it.
+   Set up: ←→ picks a column, ↑↓ an agent. Every agent has its own **model** (m), **effort** (e) and **task** (Enter: an implementer's part, a tester's checks, a writer's part), so three implementers can each take a part at their own effort, or two testers each a kind of check. Enter on Plan writes the prompt. c writes a column's constraints, which every agent of it follows. + adds an agent to the column (with the selected one's model and effort) and - removes the selected one, 1 to 5 each. a (or [+ column]) adds an Implement, Test or Document column after the selected one, and Delete removes it; Plan and Report are always there, and one Implement column is needed. p sets the agents' permission mode (acceptEdits by default), r runs it.
 
-   Run: Plan writes a plan split into one part per implementation agent, and you approve it, re-roll it, or re-roll it with a note. The implementation agents each take their part, at the same time, in the same folder. The test agents share the test rules and end with `VERDICT: PASS` or `VERDICT: FAIL`. If any fails you choose Correct (their reports go back to Implement, then Test again) or Stop. Then Document, if it has agents, and you approve the work or re-roll it with a note, which goes back to Implement. Report writes the final report. Esc on a decision leaves it for later: d asks again.
+   Run: the columns run left to right. Plan writes a plan split into one part per implementation agent, across every Implement column, naming the parts the user gave a task, and you approve it, re-roll it, or re-roll it with a note. The implementation agents of a column each take their part, at the same time, in the same folder. Test agents with a task make those checks; the others share the column's constraints, and all end with `VERDICT: PASS` or `VERDICT: FAIL`. If any fails you choose Correct (their reports go back to the Implement column before it, and the columns after run again) or Stop. Each column is told what the columns before it said. After the last column you approve the work or re-roll it with a note, which goes back to the first Implement column. Report writes the final report. Esc on a decision leaves it for later: d asks again.
 
-   Every agent is an ordinary Claude Code thread, so approvals, changes and undo work as in any thread, and Enter on its box opens it. A pipeline isn't saved; its threads are. n after it ends sets up a new one with the same settings. The agents of a stage share a folder; a worktree each is the upgrade if they get in each other's way.
+   Every agent is an ordinary Claude Code thread, started with its model and effort, so approvals, changes and undo work as in any thread, and Enter on its box opens it. A pipeline isn't saved; its threads are. n after it ends sets up a new one with the same columns and settings. The agents of a column share a folder; a worktree each is the upgrade if they get in each other's way.
 
 ### Not planned
 

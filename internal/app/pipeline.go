@@ -14,16 +14,18 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
-// Pipelines: one prompt goes through a row of Claude Code agents, Plan, Implement, Test, Document and
-// Report, and the user decides between them. Every agent is a native thread (O3), so its chat,
-// approvals and changes are where they always are. The pipeline only sends the messages, waits for
-// the turns to end, and draws the flow.
+// Pipelines: one prompt goes through columns of Claude Code agents, from Plan to Report, and the user
+// decides between them. The columns in between (Implement, Test, Document) can be added and removed,
+// and every agent has its own model, effort and task, so three implementers can each take a part at
+// their own effort, or two testers each a kind of check. Every agent is a native thread (O3), so its
+// chat, approvals and changes are where they always are. The pipeline only sends the messages, waits
+// for the turns to end, and draws the flow.
 //
-// ponytail: the agents of a stage share one folder, and the plan splits their work by file. A
+// ponytail: the agents of a column share one folder, and the plan splits their work by file. A
 // worktree per agent (O5) is the upgrade if they step on each other. A pipeline isn't saved: its
 // threads are, and a new pipeline starts from the same settings.
 
-// The stages, in order.
+// The kinds of column.
 const (
 	stPlan = iota
 	stImpl
@@ -32,50 +34,78 @@ const (
 	stReport
 )
 
+var stageKinds = [...]struct{ name, icon string }{
+	stPlan: {"Plan", "◇"}, stImpl: {"Implement", "⚒"}, stTest: {"Test", "⚗"}, stDocs: {"Document", "✎"}, stReport: {"Report", "≡"},
+}
+
 // What a pipeline is doing.
 const (
 	pipeSetup    = iota // Being set up.
-	pipeRunning         // Stage run is working.
-	pipeDeciding        // Waiting for the user after stage run.
+	pipeRunning         // Column run is working.
+	pipeDeciding        // Waiting for the user after column run.
 	pipeDone
 	pipeStopped
 )
 
-// maxAgents is the most agents a stage has.
-const maxAgents = 5
+const (
+	maxAgents = 5  // The most agents a column has.
+	maxStages = 10 // The most columns, Plan and Report included.
+)
+
+// pipeAgent is one agent's settings, and its thread once it starts.
+type pipeAgent struct {
+	model, effort string // Empty is Claude Code's default.
+	task          string // Its part, or its checks. Empty takes a share of the column's work.
+	e             *sessionEntry
+}
 
 type pipeStage struct {
-	name, icon string
-	count      int
-	min        int
-	rules      string // The prompt, for Plan. The constraints, for the others.
-	agents     []*sessionEntry
+	kind   int
+	rules  string // The prompt, for Plan. The constraints every agent of the column follows, for the others.
+	agents []*pipeAgent
+	out    string // What its agents said last.
 }
 
 type pipeline struct {
 	dir     string
 	mode    string // The agents' permission mode.
-	stages  [5]*pipeStage
+	stages  []*pipeStage
 	state   int
-	run     int // The stage working, or the last one that did.
+	run     int // The column working, or the last one that did.
 	busy    map[*sessionEntry]bool
-	sel, ag int // The stage and agent the keys are on.
+	sel, ag int // The column and agent the keys are on.
+	left    int // The first column shown, when they don't all fit.
 	scroll  int // Of the text under the flow.
-	plan    string
-	built   string
-	tests   string
-	docs    string
 	failed  int // Test agents whose verdict wasn't PASS.
 }
 
+func newStage(kind int) *pipeStage { return &pipeStage{kind: kind, agents: []*pipeAgent{{}}} }
+
 func newPipeline(dir string) *pipeline {
-	return &pipeline{dir: dir, mode: "acceptEdits", busy: map[*sessionEntry]bool{}, stages: [5]*pipeStage{
-		{name: "Plan", icon: "◇", count: 1, min: 1},
-		{name: "Implement", icon: "⚒", count: 1, min: 1},
-		{name: "Test", icon: "⚗", count: 1, min: 1},
-		{name: "Document", icon: "✎", count: 1, min: 0},
-		{name: "Report", icon: "≡", count: 1, min: 1},
-	}}
+	p := &pipeline{dir: dir, mode: "acceptEdits", busy: map[*sessionEntry]bool{}}
+	for _, k := range []int{stPlan, stImpl, stTest, stDocs, stReport} {
+		p.stages = append(p.stages, newStage(k))
+	}
+	return p
+}
+
+// name is a column's name: its kind, numbered when there are several of it.
+func (p *pipeline) name(i int) string {
+	kind := p.stages[i].kind
+	n, nth := 0, 0
+	for j, st := range p.stages {
+		if st.kind == kind {
+			n++
+			if j <= i {
+				nth = n
+			}
+		}
+	}
+	return stageKinds[kind].name + either(n > 1, fmt.Sprintf(" %d", nth), "")
+}
+
+func (p *pipeline) agentName(i, k int) string {
+	return p.name(i) + either(len(p.stages[i].agents) > 1, fmt.Sprintf(" #%d", k+1), "")
 }
 
 // pipeOn reports whether the pipeline fills Orchestrator's main area: it does when no thread is open.
@@ -93,21 +123,110 @@ func (a *app) showPipeline() {
 	a.tabFocused = true
 }
 
-// renewPipeline sets up a new pipeline with the last one's settings.
+// renewPipeline sets up a new pipeline with the last one's columns and settings.
 func (a *app) renewPipeline() {
 	old := a.pipe
 	a.pipe = newPipeline(a.dirPath())
-	for i, st := range a.pipe.stages {
-		st.count, st.rules = old.stages[i].count, old.stages[i].rules
+	a.pipe.mode, a.pipe.stages = old.mode, nil
+	for _, st := range old.stages {
+		ns := &pipeStage{kind: st.kind, rules: st.rules}
+		for _, ag := range st.agents {
+			ns.agents = append(ns.agents, &pipeAgent{model: ag.model, effort: ag.effort, task: ag.task})
+		}
+		a.pipe.stages = append(a.pipe.stages, ns)
 	}
-	a.pipe.mode = old.mode
+}
+
+// Setting up.
+
+// addStage asks which kind of column to add after the selected one.
+func (a *app) addStage() {
+	p := a.pipe
+	if len(p.stages) >= maxStages {
+		a.message = fmt.Sprintf("A pipeline has at most %d columns.", maxStages)
+		return
+	}
+	kinds := []int{stImpl, stTest, stDocs}
+	var labels []string
+	for _, k := range kinds {
+		labels = append(labels, stageKinds[k].icon+" "+stageKinds[k].name)
+	}
+	a.switcher = &switcher{title: "Add a column after " + p.name(p.sel), labels: labels, pick: func(i int) {
+		at := min(p.sel+1, len(p.stages)-1) // Report stays last.
+		st := newStage(kinds[i])
+		if cur := p.stages[p.sel].agents[p.ag]; p.stages[p.sel].kind != stPlan {
+			st.agents[0].model, st.agents[0].effort = cur.model, cur.effort
+		}
+		p.stages = slices.Insert(p.stages, at, st)
+		p.sel, p.ag = at, 0
+	}}
+}
+
+func (a *app) removeStage() {
+	p := a.pipe
+	st := p.stages[p.sel]
+	if st.kind == stPlan || st.kind == stReport {
+		a.message = p.name(p.sel) + " can't be removed."
+		return
+	}
+	if st.kind == stImpl && len(p.of(stImpl)) == 1 {
+		a.message = "A pipeline needs an Implement column."
+		return
+	}
+	name := p.name(p.sel)
+	a.ask("Remove the "+name+" column?", choice{'y', "Remove", func() {
+		p.stages = slices.Delete(p.stages, p.sel, p.sel+1)
+		p.sel, p.ag = min(p.sel, len(p.stages)-1), 0
+	}}, choice{'n', "Cancel", func() {}})
+}
+
+// of is the columns of a kind.
+func (p *pipeline) of(kind int) []int {
+	var out []int
+	for i, st := range p.stages {
+		if st.kind == kind {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// editRules edits Plan's prompt, or another column's constraints.
+func (a *app) editRules(i int) {
+	st := a.pipe.stages[i]
+	label := either(st.kind == stPlan, "The prompt, for Plan:", a.pipe.name(i)+"'s constraints, for all its agents (optional):")
+	a.ask1Line(label, st.rules, func(text string) { st.rules = text })
+}
+
+// knownModels is what the model picker offers: what a running Claude Code said it has, or its aliases.
+func (a *app) knownModels() []string {
+	for _, e := range a.sessions.entries {
+		if e.chat != nil && len(e.chat.models) > 0 {
+			return e.chat.models
+		}
+	}
+	return []string{"opus", "sonnet", "haiku"}
+}
+
+func (a *app) chooseAgentModel(ag *pipeAgent) {
+	models := a.knownModels()
+	labels := append([]string{"Claude Code's default"}, models...)
+	a.switcher = &switcher{title: "Model", labels: labels, pick: func(i int) {
+		ag.model = either(i == 0, "", labels[i])
+	}}
+}
+
+func (a *app) chooseAgentEffort(ag *pipeAgent) {
+	labels := slices.Clone(efforts)
+	labels[0] = "Claude Code's default"
+	a.switcher = &switcher{title: "Effort", labels: labels, pick: func(i int) { ag.effort = efforts[i] }}
 }
 
 // Running.
 
 func (a *app) startPipeline() {
 	p := a.pipe
-	if strings.TrimSpace(p.stages[stPlan].rules) == "" {
+	if strings.TrimSpace(p.stages[0].rules) == "" {
 		a.message = "Give Plan the prompt first: Enter on it."
 		return
 	}
@@ -120,47 +239,40 @@ func (a *app) startPipeline() {
 		a.message = "Claude Code isn't installed: can't find " + h.Command
 		return
 	}
-	a.pipePlan("")
+	a.pipeStage(0, "")
 }
 
-// pipeSend sends each agent of a stage its message, starting the agents the first time.
-func (a *app) pipeSend(stage int, msg func(k int, first bool) string) {
+// pipeSend sends each agent of a column its message, starting the agents the first time.
+func (a *app) pipeSend(i int, msg func(k int, ag *pipeAgent, first bool) string) {
 	p := a.pipe
-	st := p.stages[stage]
-	p.state, p.run, p.sel, p.ag, p.scroll = pipeRunning, stage, stage, 0, 0
-	for k := range st.count {
-		first := k >= len(st.agents)
+	p.state, p.run, p.sel, p.ag, p.scroll = pipeRunning, i, i, 0, 0
+	for k, ag := range p.stages[i].agents {
+		first := ag.e == nil
 		if first {
-			e := a.pipeAgent(st, k)
-			if e == nil {
+			if ag.e = a.pipeThread(p.agentName(i, k), ag); ag.e == nil {
 				a.pipeStop()
 				return
 			}
-			st.agents = append(st.agents, e)
 		}
-		e := st.agents[k]
-		if e.chat == nil && !a.pipeWake(e) {
+		if ag.e.chat == nil && !a.pipeWake(ag.e) {
 			a.pipeStop()
 			return
 		}
-		p.busy[e] = true
-		a.sendChat(e.chat, msg(k, first))
+		p.busy[ag.e] = true
+		a.sendChat(ag.e.chat, msg(k, ag, first))
 	}
 }
 
-// pipeAgent starts a thread for a stage's agent, leaving the pipeline shown.
-func (a *app) pipeAgent(st *pipeStage, k int) *sessionEntry {
-	name := "Pipeline " + st.name
-	if st.count > 1 {
-		name += fmt.Sprintf(" %d", k+1)
-	}
+// pipeThread starts a thread for an agent, leaving the pipeline shown.
+func (a *app) pipeThread(name string, ag *pipeAgent) *sessionEntry {
 	id, err := session.NewID()
 	if err != nil {
 		a.message = err.Error()
 		return nil
 	}
 	e := &sessionEntry{}
-	e.ID, e.Name, e.Harness, e.Dir, e.Created, e.Mode = id, name, "Claude Code", a.pipe.dir, time.Now(), a.pipe.mode
+	e.ID, e.Name, e.Harness, e.Dir, e.Created, e.Mode = id, "Pipeline "+name, "Claude Code", a.pipe.dir, time.Now(), a.pipe.mode
+	e.Model, e.Effort = ag.model, ag.effort
 	if !a.pipeWake(e) {
 		return nil
 	}
@@ -196,67 +308,81 @@ func (a *app) pipeDone(e *sessionEntry) bool {
 	return true
 }
 
-// pipeNext goes on once every agent of the working stage has answered.
+// pipeNext goes on once every agent of the working column has answered.
 func (a *app) pipeNext() {
 	p := a.pipe
-	st := p.stages[p.run]
-	switch p.run {
+	i := p.run
+	st := p.stages[i]
+	st.out = replies(st)
+	switch st.kind {
+	case stReport:
+		p.state, p.sel, p.ag = pipeDone, i, 0
+		a.pipeTell("The pipeline's report is ready.")
+		return
 	case stPlan:
-		p.plan = replies(st)
 		a.pipeDecide()
-	case stImpl:
-		p.built = replies(st)
-		a.pipeTest()
+		return
 	case stTest:
-		p.tests, p.failed = replies(st), 0
-		for _, e := range st.agents[:st.count] {
-			if !passed(lastReply(e.chat)) {
+		p.failed = 0
+		for _, ag := range st.agents {
+			if !passed(lastReply(ag.e.chat)) {
 				p.failed++
 			}
 		}
-		if p.failed == 0 && p.stages[stDocs].count > 0 {
-			a.pipeDocs()
+		if p.failed > 0 {
+			a.pipeDecide()
 			return
 		}
-		a.pipeDecide()
-	case stDocs:
-		p.docs = replies(st)
-		a.pipeDecide()
-	case stReport:
-		p.state = pipeDone
-		p.sel, p.ag = stReport, 0
-		a.pipeTell("The pipeline's report is ready.")
 	}
+	if p.stages[i+1].kind == stReport {
+		a.pipeDecide()
+		return
+	}
+	a.pipeStage(i+1, "")
+}
+
+// implFor is the Implement column that fixes what column i found: the last one before it, or the first.
+func (p *pipeline) implFor(i int) int {
+	impls := p.of(stImpl)
+	for _, j := range slices.Backward(impls) {
+		if j < i {
+			return j
+		}
+	}
+	return impls[0]
 }
 
 // pipeDecide asks the user what's next, after the plan, failed tests, or the finished work. Esc
 // leaves it for later, and d in the pipeline asks again.
 func (a *app) pipeDecide() {
 	p := a.pipe
+	st := p.stages[p.run]
 	p.state = pipeDeciding
+	first := p.of(stImpl)[0]
 	later := choice{'l', "Later", func() { a.message = "d in the pipeline decides." }}
 	stop := choice{'s', "Stop", a.pipeStop}
 	note := func(label string, then func(string)) choice {
 		return choice{'n', label, func() { a.ask1Line("Note for the agents:", "", then) }}
 	}
 	switch {
-	case p.run == stPlan:
+	case st.kind == stPlan:
 		a.pipeTell("The plan is ready for you.")
 		a.ask("The plan is ready: Enter on Plan reads it. Go on?",
-			choice{'a', "Approve", func() { a.pipeImpl("") }},
-			choice{'r', "Re-roll", func() { a.pipePlan("") }},
-			note("Re-roll with a note…", a.pipePlan), stop, later)
-	case p.failed > 0:
+			choice{'a', "Approve", func() { a.pipeStage(1, "") }},
+			choice{'r', "Re-roll", func() { a.pipeStage(0, "") }},
+			note("Re-roll with a note…", func(n string) { a.pipeStage(0, n) }), stop, later)
+	case st.kind == stTest && p.failed > 0:
 		a.pipeTell("The tests failed.")
-		a.ask(fmt.Sprintf("%d of %d test agents found problems. Send their reports back to Implement?", p.failed, p.stages[stTest].count),
-			choice{'c', "Correct", func() { a.pipeImpl("The tests failed. Fix what they found:\n\n" + p.tests) }},
+		back := p.implFor(p.run)
+		a.ask(fmt.Sprintf("%d of %d agents of %s found problems. Send their reports back to %s?", p.failed, len(st.agents), p.name(p.run), p.name(back)),
+			choice{'c', "Correct", func() { a.pipeStage(back, "The tests failed. Fix what they found:\n\n"+st.out) }},
 			stop, later)
 	default:
 		a.pipeTell("The work is ready for your review.")
-		a.ask("Built, tested"+either(p.stages[stDocs].count > 0, " and documented", "")+". Approve it for the report?",
-			choice{'a', "Approve", a.pipeReport},
-			choice{'r', "Re-roll", func() { a.pipeImpl("Improve the implementation where you can.") }},
-			note("Re-roll with a note…", a.pipeImpl), stop, later)
+		a.ask("The work went through every column. Approve it for the report?",
+			choice{'a', "Approve", func() { a.pipeStage(len(p.stages)-1, "") }},
+			choice{'r', "Re-roll", func() { a.pipeStage(first, "Improve the implementation where you can.") }},
+			note("Re-roll with a note…", func(n string) { a.pipeStage(first, n) }), stop, later)
 	}
 }
 
@@ -279,72 +405,115 @@ func (a *app) pipeStop() {
 	a.message = "The pipeline stopped. Its threads are still in the sidebar."
 }
 
-// The stages' messages. Each agent gets the whole brief the first time, and what changed after.
+// The columns' messages. Each agent gets the whole brief the first time, and what changed after.
 
-func (a *app) pipePlan(note string) {
+// pipeStage runs column i.
+func (a *app) pipeStage(i int, note string) {
 	p := a.pipe
-	n := p.stages[stImpl].count
-	a.pipeSend(stPlan, func(_ int, first bool) string {
-		if !first {
-			return "Plan it again, differently, with the same headings." + noted(note)
-		}
-		return "You are the planning agent of a pipeline. Don't change any files: read what you need, then write a plan.\n\n" +
-			"The task: " + p.stages[stPlan].rules + "\n\n" +
-			fmt.Sprintf("%d implementation agent(s) will work on it at the same time, in this folder. Split the work into %d part(s) that touch different files where you can, each under a heading \"## Part k\".", n, n) +
-			rules("The implementation must follow these rules", p.stages[stImpl].rules) + noted(note)
-	})
-}
-
-func (a *app) pipeImpl(note string) {
-	p := a.pipe
-	n := p.stages[stImpl].count
-	a.pipeSend(stImpl, func(k int, first bool) string {
-		if !first {
-			return "Another round on your part:\n\n" + note + "\n\nWhen you're done, sum up what you changed in a few lines."
-		}
-		return fmt.Sprintf("You are implementation agent %d of %d in a pipeline. The others work in this folder at the same time, so change only what your part needs.\n\n", k+1, n) +
-			"The task: " + p.stages[stPlan].rules + "\n\nThe plan:\n\n" + p.plan + "\n\n" +
-			fmt.Sprintf("Your part is \"Part %d\". If the plan has no parts, take the %d%s share of it.", k+1, k+1, ordinal(k+1)) +
-			rules("Rules", p.stages[stImpl].rules) + noted(note) +
-			"\n\nWhen you're done, sum up what you changed in a few lines."
-	})
-}
-
-func (a *app) pipeTest() {
-	p := a.pipe
-	n := p.stages[stTest].count
-	a.pipeSend(stTest, func(k int, first bool) string {
+	st := p.stages[i]
+	task := "The task: " + p.stages[0].rules
+	plan := "\n\nThe plan:\n\n" + p.stages[0].out
+	n := len(st.agents)
+	focus := func(ag *pipeAgent) string { return either(ag.task == "", "", ": "+ag.task) }
+	switch st.kind {
+	case stPlan:
+		parts, focused := p.parts()
+		a.pipeSend(i, func(_ int, _ *pipeAgent, first bool) string {
+			if !first {
+				return "Plan it again, differently, with the same headings." + noted(note)
+			}
+			return "You are the planning agent of a pipeline. Don't change any files: read what you need, then write a plan.\n\n" + task + "\n\n" +
+				fmt.Sprintf("%d implementation agent(s) will work on it at the same time, in this folder. Split the work into %d part(s) that touch different files where you can, each under a heading \"## Part k\".", parts, parts) +
+				either(focused == "", "", "\n\nThe user gave some parts a focus:\n"+focused) +
+				rules("The implementation must follow these rules", p.implRules()) + noted(note)
+		})
+	case stImpl:
+		a.pipeSend(i, func(k int, ag *pipeAgent, first bool) string {
+			if !first {
+				return "Another round on your part:\n\n" + note + "\n\nWhen you're done, sum up what you changed in a few lines."
+			}
+			part, parts := p.part(i, k)
+			return fmt.Sprintf("You are implementation agent %d of %d in a pipeline. The others work in this folder at the same time, so change only what your part needs.\n\n", part, parts) +
+				task + plan + p.before(i) + "\n\n" +
+				fmt.Sprintf("Your part is \"Part %d\"%s. If the plan has no parts, take the %d%s share of it.", part, focus(ag), part, ordinal(part)) +
+				rules("Rules", st.rules) + noted(note) +
+				"\n\nWhen you're done, sum up what you changed in a few lines."
+		})
+	case stTest:
 		end := "\n\nEnd your reply with what failed, if anything, and then a last line that is exactly VERDICT: PASS or VERDICT: FAIL."
-		if !first {
-			return "The implementation changed. Test it again. What the implementation agents did:\n\n" + p.built + end
-		}
-		return fmt.Sprintf("You are test agent %d of %d in a pipeline. Don't change the project's code: test it. You may add test files.\n\n", k+1, n) +
-			"The task: " + p.stages[stPlan].rules + "\n\nWhat the implementation agents did:\n\n" + p.built +
-			rules(fmt.Sprintf("Checks to make. If there are several, share them with the other test agents: take the %d%s, then every %d%s after it", k+1, ordinal(k+1), n, ordinal(n)), p.stages[stTest].rules) + end
-	})
+		a.pipeSend(i, func(k int, ag *pipeAgent, first bool) string {
+			if !first {
+				return "The implementation changed. Test it again. What changed:\n\n" + p.stages[p.implFor(i)].out + end
+			}
+			checks := rules(fmt.Sprintf("Checks to make. If there are several, share them with the other test agents: take the %d%s, then every %d%s after it", k+1, ordinal(k+1), n, ordinal(n)), st.rules)
+			if ag.task != "" {
+				checks = "\n\nYour checks: " + ag.task + rules("Every test agent also follows", st.rules)
+			}
+			return fmt.Sprintf("You are test agent %d of %d in a pipeline. Don't change the project's code: test it. You may add test files.\n\n", k+1, n) +
+				task + p.before(i) + checks + end
+		})
+	case stDocs:
+		a.pipeSend(i, func(k int, ag *pipeAgent, first bool) string {
+			if !first {
+				return "The implementation changed. Bring your documentation up to date. What changed:\n\n" + p.stages[p.implFor(i)].out
+			}
+			return fmt.Sprintf("You are documentation agent %d of %d in a pipeline. Document what was built; change no code.", k+1, n) +
+				either(ag.task == "", "", " Your part: "+ag.task) + "\n\n" +
+				task + plan + p.before(i) + rules("Rules", st.rules) + "\n\nWhen you're done, list the files you wrote."
+		})
+	case stReport:
+		a.pipeSend(i, func(int, *pipeAgent, bool) string {
+			return "You are the reporting agent of a pipeline. Change no files. Write the final report for the user: what was asked, the plan, what changed and where, the test results, the documentation, and anything left open.\n\n" +
+				task + plan + p.before(i) + rules("Rules", st.rules)
+		})
+	}
 }
 
-func (a *app) pipeDocs() {
-	p := a.pipe
-	n := p.stages[stDocs].count
-	a.pipeSend(stDocs, func(k int, first bool) string {
-		if !first {
-			return "The implementation changed. Bring your documentation up to date. What changed:\n\n" + p.built
+// parts counts the implementation agents, and lists the ones the user gave a task.
+func (p *pipeline) parts() (int, string) {
+	n, focused := 0, ""
+	for _, i := range p.of(stImpl) {
+		for _, ag := range p.stages[i].agents {
+			n++
+			if ag.task != "" {
+				focused += fmt.Sprintf("- Part %d: %s\n", n, ag.task)
+			}
 		}
-		return fmt.Sprintf("You are documentation agent %d of %d in a pipeline. Document what was built; change no code.\n\n", k+1, n) +
-			"The task: " + p.stages[stPlan].rules + "\n\nThe plan:\n\n" + p.plan + "\n\nWhat was built:\n\n" + p.built + "\n\nThe tests:\n\n" + p.tests +
-			rules("Rules", p.stages[stDocs].rules) + "\n\nWhen you're done, list the files you wrote."
-	})
+	}
+	return n, focused
 }
 
-func (a *app) pipeReport() {
-	p := a.pipe
-	a.pipeSend(stReport, func(int, bool) string {
-		return "You are the reporting agent of a pipeline. Change no files. Write the final report for the user: what was asked, the plan, what changed and where, the test results, the documentation, and anything left open.\n\n" +
-			"The task: " + p.stages[stPlan].rules + "\n\nThe plan:\n\n" + p.plan + "\n\nWhat was built:\n\n" + p.built +
-			"\n\nThe tests:\n\n" + p.tests + "\n\nThe documentation:\n\n" + either(p.docs == "", "(none)", p.docs) +
-			rules("Rules", p.stages[stReport].rules)
-	})
+// part is agent k of column i's part number, counting through every Implement column, and how many there are.
+func (p *pipeline) part(i, k int) (int, int) {
+	n, mine := 0, 0
+	for _, j := range p.of(stImpl) {
+		if j == i {
+			mine = n + k + 1
+		}
+		n += len(p.stages[j].agents)
+	}
+	return mine, n
+}
+
+func (p *pipeline) implRules() string {
+	var out []string
+	for _, i := range p.of(stImpl) {
+		if r := strings.TrimSpace(p.stages[i].rules); r != "" {
+			out = append(out, r)
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+// before is what the columns between Plan and column i said.
+func (p *pipeline) before(i int) string {
+	var b strings.Builder
+	for j := 1; j < i; j++ {
+		if out := p.stages[j].out; out != "" {
+			fmt.Fprintf(&b, "\n\nWhat %s did:\n\n%s", p.name(j), out)
+		}
+	}
+	return b.String()
 }
 
 func rules(label, text string) string {
@@ -388,14 +557,14 @@ func lastReply(c *chat) string {
 	return ""
 }
 
-// replies is what a stage's agents said, one after the other.
+// replies is what a column's agents said, one after the other.
 func replies(st *pipeStage) string {
 	if len(st.agents) == 1 {
-		return lastReply(st.agents[0].chat)
+		return lastReply(st.agents[0].e.chat)
 	}
 	var out []string
-	for _, e := range st.agents[:st.count] {
-		out = append(out, "### "+e.Name+"\n\n"+lastReply(e.chat))
+	for _, ag := range st.agents {
+		out = append(out, "### "+ag.e.Name+"\n\n"+lastReply(ag.e.chat))
 	}
 	return strings.Join(out, "\n\n")
 }
@@ -419,40 +588,61 @@ func (a *app) pipeKey(ev *tcell.EventKey) {
 		return
 	}
 	st := p.stages[p.sel]
+	ag := st.agents[p.ag]
 	setup := p.state == pipeSetup
+	if !setup && strings.Contains("+=-cmeaA", name) && len(name) == 1 || !setup && (name == "delete" || name == "backspace") {
+		a.message = "The columns and agents are set before the pipeline runs."
+		return
+	}
 	switch name {
 	case "esc":
 		a.tabFocused = false
 	case "left", "right":
-		p.sel = max(0, min(stReport, p.sel+pick(name == "left", -1, 1)))
+		p.sel = max(0, min(len(p.stages)-1, p.sel+pick(name == "left", -1, 1)))
 		p.ag, p.scroll = 0, 0
 	case "up", "down":
-		p.ag = max(0, min(max(0, st.count-1), p.ag+pick(name == "up", -1, 1)))
+		p.ag = max(0, min(len(st.agents)-1, p.ag+pick(name == "up", -1, 1)))
 		p.scroll = 0
 	case "pgup", "pgdn":
 		p.scroll = max(0, p.scroll+pick(name == "pgup", -10, 10))
 	case "enter":
 		switch {
+		case setup && st.kind == stPlan:
+			a.editRules(p.sel)
 		case setup:
-			label := either(p.sel == stPlan, "The prompt, for Plan:", st.name+"'s rules (optional):")
-			a.ask1Line(label, st.rules, func(text string) { st.rules = text })
-		case p.ag < len(st.agents):
-			a.openEntry(st.agents[p.ag])
+			a.ask1Line(p.agentName(p.sel, p.ag)+"'s task (optional):", ag.task, func(text string) { ag.task = text })
+		case ag.e != nil:
+			a.openEntry(ag.e)
 		default:
 			a.message = "That agent hasn't started yet."
 		}
-	case "+", "=", "-":
-		if !setup {
-			a.message = "The number of agents is set before the pipeline runs."
-			return
-		}
-		if p.sel == stPlan || p.sel == stReport {
-			a.message = st.name + " has one agent."
-			return
-		}
-		st.count = max(st.min, min(maxAgents, st.count+pick(name == "-", -1, 1)))
-		p.ag = min(p.ag, max(0, st.count-1))
+	case "c":
+		a.editRules(p.sel)
 	case "m":
+		a.chooseAgentModel(ag)
+	case "e":
+		a.chooseAgentEffort(ag)
+	case "+", "=", "-":
+		if st.kind == stPlan || st.kind == stReport {
+			a.message = p.name(p.sel) + " has one agent."
+			return
+		}
+		if name == "-" {
+			if len(st.agents) > 1 {
+				st.agents = slices.Delete(st.agents, p.ag, p.ag+1)
+				p.ag = min(p.ag, len(st.agents)-1)
+			}
+			return
+		}
+		if len(st.agents) < maxAgents {
+			st.agents = slices.Insert(st.agents, p.ag+1, &pipeAgent{model: ag.model, effort: ag.effort})
+			p.ag++
+		}
+	case "a", "A":
+		a.addStage()
+	case "delete", "backspace":
+		a.removeStage()
+	case "p":
 		if setup {
 			p.mode = modes[(slices.Index(modes, p.mode)+1)%len(modes)]
 		}
@@ -483,9 +673,9 @@ func (p *pipeline) hint() (string, string) {
 	switch p.state {
 	case pipeSetup:
 		return "Setting up in " + project.Collapse(p.dir),
-			"←→ stage  Enter edit " + either(p.sel == stPlan, "prompt", "rules") + "  +/- agents  m mode (" + p.mode + ")  r run"
+			"Enter " + either(p.stages[p.sel].kind == stPlan, "prompt", "task") + "  m model  e effort  c constraints  +/- agent  a/Del column  p mode (" + p.mode + ")  r run"
 	case pipeRunning:
-		return "Working: " + p.stages[p.run].name, "←→↑↓ agent  Enter opens its thread  x stop"
+		return "Working: " + p.name(p.run), "←→↑↓ agent  Enter opens its thread  x stop"
 	case pipeDeciding:
 		return "Waiting for you", "d decide  Enter opens an agent's thread  x stop"
 	case pipeDone:
@@ -494,111 +684,171 @@ func (p *pipeline) hint() (string, string) {
 	return "Stopped", "Enter opens an agent's thread  n new pipeline"
 }
 
-// drawPipe draws the pipeline in the main area: the title, the flow, and the selected stage's or
-// agent's text.
+// settings is how an agent's model and effort read.
+func (ag *pipeAgent) settings() string {
+	return either(ag.model == "", "default", ag.model) + either(ag.effort == "", "", " · "+ag.effort)
+}
+
+// drawPipe draws the pipeline in the main area: the title, the columns of agents joined by wires,
+// each column's constraints under it, and the selected agent's text.
 func (a *app) drawPipe(r rect) {
 	p := a.pipe
 	maxX := r.x + r.w
+	setup := p.state == pipeSetup
 	status, keys := p.hint()
 	x := a.put(r.x+1, r.y, maxX, "⛓ Pipeline", a.th.primary.Bold(true))
 	a.put(x+2, r.y, maxX, status, pick(p.state == pipeDeciding, a.th.success, a.th.muted))
+	if setup && len(p.stages) < maxStages {
+		const add = "[+ column]"
+		bx := maxX - 1 - len(add)
+		a.put(bx, r.y, maxX, add, a.th.accent)
+		a.hits = append(a.hits, hit{area: rect{bx, r.y, len(add), 1}, click: func(int, int, tcell.ModMask) {
+			a.tabFocused = true
+			a.addStage()
+		}})
+	}
 	a.fillBorder(rect{r.x, r.y + 1, r.w, 1}, a.th.border)
 
-	gap := pick(r.w >= 80, 5, 3)
-	colW := max(7, min(20, (r.w-2-4*gap)/5))
+	// The columns that fit, scrolled to keep the selected one in sight.
+	n := len(p.stages)
+	gap := pick(r.w >= 100, 5, 3)
+	colW := max(16, min(26, (r.w-2-(n-1)*gap)/n))
+	vis := max(1, min(n, (r.w-2+gap)/(colW+gap)))
+	p.left = max(0, min(p.left, p.sel, n-vis))
+	if p.sel >= p.left+vis {
+		p.left = p.sel - vis + 1
+	}
+	if p.left > 0 {
+		a.put(r.x, r.y+2, maxX, "◀", a.th.accent)
+	}
+	if p.left+vis < n {
+		a.put(maxX-1, r.y+2, maxX, "▶", a.th.accent)
+	}
+
+	const boxH, rowH, cardH = 4, 5, 5
 	most := 1
-	for _, st := range p.stages {
-		most = max(most, st.count)
+	for _, st := range p.stages[p.left : p.left+vis] {
+		most = max(most, len(st.agents))
 	}
 	top := r.y + 3
-	var mids [5][]int
-	for i, st := range p.stages {
-		cx := r.x + 1 + i*(colW+gap)
-		head := st.icon + " " + st.name
-		if st.count > 1 {
-			head += fmt.Sprintf(" ×%d", st.count)
-		}
+	cardY := top + most*rowH
+	var prev []int
+	for i := p.left; i < p.left+vis; i++ {
+		st := p.stages[i]
+		cx := r.x + 1 + (i-p.left)*(colW+gap)
+		head := stageKinds[st.kind].icon + " " + p.name(i) + either(len(st.agents) > 1, fmt.Sprintf(" ×%d", len(st.agents)), "")
 		a.put(cx, r.y+2, cx+colW, runewidth.Truncate(head, colW, "…"), pick(i == p.sel, a.th.accent.Bold(true), a.th.primary))
-		n := max(1, st.count)
-		y := top + (most-n)*2
-		for k := range n {
+		stage := i
+		a.hits = append(a.hits, hit{area: rect{cx, r.y + 2, colW, 1}, click: func(int, int, tcell.ModMask) {
+			a.tabFocused = true
+			p.sel, p.ag, p.scroll = stage, 0, 0
+		}})
+
+		border := pick(i == p.sel, a.th.borderFocus, a.th.border)
+		y := top + (most-len(st.agents))*rowH/2
+		var mids []int
+		for k, ag := range st.agents {
 			icon, word, style := a.agentState(i, k)
-			border := a.th.border
-			if i == p.sel {
-				border = a.th.borderFocus
-			}
-			title := st.name // The column's heading names the stage when the box has no room.
-			switch {
-			case colW < 12 && n > 1:
-				title = fmt.Sprint(k + 1)
-			case colW < 12:
-				title = ""
-			case n > 1:
-				title = fmt.Sprintf("%s %d", st.name, k+1)
+			line := icon + " " + word
+			if setup {
+				line, style = either(ag.task == "", "its share", ag.task), pick(ag.task == "", a.th.muted, a.th.primary)
+				switch st.kind {
+				case stPlan:
+					line = "plans the parts"
+				case stReport:
+					line = "writes the report"
+				}
 			}
 			if i == p.sel && k == p.ag {
 				style = style.Bold(true).Reverse(true)
 			}
-			a.pipeBox(cx, y, colW, title, icon+" "+word, border, style)
-			stage, agent := i, k
-			a.hits = append(a.hits, hit{area: rect{cx, y, colW, 3}, click: func(int, int, tcell.ModMask) {
+			title := p.agentName(i, k)
+			if runewidth.StringWidth(title) > colW-6 && len(st.agents) > 1 { // The column's heading names it.
+				title = fmt.Sprintf("#%d", k+1)
+			}
+			a.pipeBox(cx, y, colW, title, []string{line, ag.settings()}, border, style, a.th.muted)
+			agent := k
+			a.hits = append(a.hits, hit{area: rect{cx, y, colW, boxH}, click: func(int, int, tcell.ModMask) {
 				a.tabFocused = true
 				p.sel, p.ag, p.scroll = stage, agent, 0
 			}})
-			mids[i] = append(mids[i], y+1)
-			y += 4
+			mids = append(mids, y+1)
+			y += rowH
 		}
-		if i > 0 {
+		if i > p.left {
 			reached := p.state != pipeSetup && p.run >= i
-			a.pipeWires(cx-gap, gap, mids[i-1], mids[i], pick(reached, a.th.accent, a.th.border))
+			a.pipeWires(cx-gap, gap, prev, mids, pick(reached, a.th.accent, a.th.border))
 		}
+		prev = mids
+
+		// The column's constraints, or Plan's prompt, as a card under it.
+		text := strings.TrimSpace(st.rules)
+		if text == "" {
+			text = either(st.kind == stPlan, "No prompt yet: Enter writes it.", "None.")
+		}
+		var lines []string
+		for _, para := range strings.Split(text, "\n") {
+			lines = append(lines, wrapText(para, colW-4)...)
+		}
+		if len(lines) > cardH-2 {
+			lines = append(lines[:cardH-3], runewidth.Truncate(lines[cardH-3], colW-5, "")+"…")
+		}
+		for len(lines) < cardH-2 {
+			lines = append(lines, "")
+		}
+		a.pipeBox(cx, cardY, colW, either(st.kind == stPlan, "Prompt", either(colW >= 17, "Constraints", "Rules")), lines, a.th.border, a.th.primary, a.th.primary)
+		a.hits = append(a.hits, hit{area: rect{cx, cardY, colW, cardH}, click: func(int, int, tcell.ModMask) {
+			a.tabFocused = true
+			p.sel, p.ag, p.scroll = stage, 0, 0
+			if p.state == pipeSetup {
+				a.editRules(stage)
+			}
+		}})
 	}
 
-	y := top + most*4
+	y := cardY + cardH
 	a.put(r.x+1, y, maxX, keys, a.th.muted)
 	a.fillBorder(rect{r.x, y + 1, r.w, 1}, a.th.border)
 	a.pipeText(rect{r.x + 1, y + 2, r.w - 2, r.y + r.h - y - 2})
 }
 
-// agentState is how an agent box reads: its mark, a word, and their colour.
+// agentState is how an agent box reads once the pipeline runs: its mark, a word, and their colour.
 func (a *app) agentState(stage, k int) (string, string, tcell.Style) {
 	p := a.pipe
-	st := p.stages[stage]
+	e := p.stages[stage].agents[k].e
 	switch {
-	case st.count == 0:
-		return "–", "skipped", a.th.muted
-	case k >= len(st.agents):
+	case e == nil:
 		return "○", "waiting", a.th.muted
-	}
-	e := st.agents[k]
-	switch {
 	case e.chat == nil:
 		return "✗", "stopped", a.th.err
 	case e.chat.pendingApproval() != nil:
 		return "●", "needs you", a.th.success
 	case p.busy[e] || e.chat.busy:
 		return "◐", "working", a.th.accent
-	case stage == stTest && passed(lastReply(e.chat)):
+	case p.stages[stage].kind == stTest && passed(lastReply(e.chat)):
 		return "✓", "pass", a.th.success
-	case stage == stTest:
+	case p.stages[stage].kind == stTest:
 		return "✗", "fail", a.th.err
 	}
 	return "✓", "done", a.th.success
 }
 
-// pipeBox draws one agent: a rounded box with its name on the top line and its state inside.
-func (a *app) pipeBox(x, y, w int, title, state string, border, style tcell.Style) {
-	line := strings.Repeat("─", w-2)
-	a.put(x, y, x+w, "╭"+line+"╮", border)
+// pipeBox draws a rounded box with a title on its top line and a line of text per row: the first in
+// first's style, the rest in rest's.
+func (a *app) pipeBox(x, y, w int, title string, lines []string, border, first, rest tcell.Style) {
+	edge := strings.Repeat("─", w-2)
+	a.put(x, y, x+w, "╭"+edge+"╮", border)
 	if title != "" {
 		a.put(x+2, y, x+w-1, runewidth.Truncate(" "+title+" ", w-4, "…"), border)
 	}
-	a.put(x, y+1, x+w, "│"+strings.Repeat(" ", w-2)+"│", border)
-	a.put(x+2, y+1, x+w-1, runewidth.Truncate(state, w-3, "…"), style)
-	a.put(x, y+2, x+w, "╰"+line+"╯", border)
+	for i, line := range lines {
+		a.put(x, y+1+i, x+w, "│"+strings.Repeat(" ", w-2)+"│", border)
+		a.put(x+2, y+1+i, x+w-1, runewidth.Truncate(line, w-3, "…"), pick(i == 0, first, rest))
+	}
+	a.put(x, y+1+len(lines), x+w, "╰"+edge+"╯", border)
 }
 
-// pipeWires joins one stage's boxes to the next's through a bus in the gap: from every box on the
+// pipeWires joins one column's boxes to the next's through a bus in the gap: from every box on the
 // left to every box on the right.
 func (a *app) pipeWires(x, gap int, from, to []int, style tcell.Style) {
 	ys := slices.Concat(from, to)
@@ -628,23 +878,34 @@ func junction(up, down, left, right bool) rune {
 	return []rune(chars)[i]
 }
 
-// pipeText shows the selected agent's last answer, or while setting up, the stage's prompt or rules.
+// pipeText shows the selected agent's last answer, or while setting up, its settings and its column's.
 func (a *app) pipeText(r rect) {
 	p := a.pipe
 	if r.h <= 0 || r.w <= 0 {
 		return
 	}
 	st := p.stages[p.sel]
-	title, text := st.name+either(p.sel == stPlan, ": the prompt", ": rules"), st.rules
-	if p.ag < len(st.agents) && p.state != pipeSetup {
-		e := st.agents[p.ag]
-		title, text = e.Name+": last answer", lastReply(e.chat)
-		if e.chat != nil && e.chat.busy {
-			text = either(e.chat.live == "", "Working…", e.chat.live)
+	ag := st.agents[p.ag]
+	var title, text string
+	switch {
+	case p.state == pipeSetup && st.kind == stPlan:
+		title = "Plan: the prompt"
+		text = either(st.rules == "", "Nothing yet. Enter writes it.", st.rules) + "\n\nModel: " + ag.settings()
+	case p.state == pipeSetup:
+		title = p.agentName(p.sel, p.ag)
+		text = "Model and effort: " + ag.settings() + "\n" +
+			"Task: " + either(ag.task == "", "a share of the column's work (Enter gives it one)", ag.task) + "\n" +
+			"Column constraints: " + either(st.rules == "", "none (c adds them)", st.rules)
+	case ag.e != nil:
+		title, text = ag.e.Name+": last answer", lastReply(ag.e.chat)
+		if ag.e.chat != nil && ag.e.chat.busy {
+			text = either(ag.e.chat.live == "", "Working…", ag.e.chat.live)
 		}
+	default:
+		title = p.agentName(p.sel, p.ag)
 	}
 	if strings.TrimSpace(text) == "" {
-		text = either(p.state == pipeSetup, "Nothing yet. Enter writes it.", "Nothing yet.")
+		text = "Nothing yet."
 	}
 	a.put(r.x, r.y, r.x+r.w, title, a.th.accent)
 	var lines []string
