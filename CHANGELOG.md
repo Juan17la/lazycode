@@ -6,11 +6,13 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- A message set by a click, such as "Deleted a.txt. Ctrl+Z brings it back.", stays on the status line. The button's release used to wipe it at once.
 - In Orchestrator's chat, scrolling up holds still while new text arrives, Page Up and Down move a screen at a time, and a ↓ pill says how much is below and jumps back to it.
 - Deleting or renaming a file that's open in a tab now works: the tab closes first (a renamed file reopens under its new name), and unsaved changes are asked about. Before, it only said to close the tabs, and clicking a file opens it, so it nearly always refused.
 
 ### Added
 
+- Orchestrator's header has buttons to start a new thread, open the pipeline, and close what's open (the pipeline asks first if it's running). Narrow windows show them as icons. The ◆ menu has New Thread and Close Thread too, and Alt+Q closes a thread or the pipeline as it closes a tab in Code.
 - Orchestrator's chat shows your messages on a tinted shade with room around them, and code and command output on a block of their own, with the language named instead of the raw fence.
 - **Orchestrator** (Alt+A, or ◆ at the left of the menu bar): the whole window switches between Code, the editor with no AI in it, and Orchestrator, for AI threads. Each mode keeps where you were.
 - **History**: the past sessions of Claude Code, Codex and OpenCode, from every project. Read one, resume it, fork it (F), pin it (P), rename it (F2), archive it (Delete) or search everything (/). The tools' own files are never written. It's grouped by Today, Yesterday, This week, This month and Earlier, the last two folded, and shows each session's folder when the sidebar is wide enough.

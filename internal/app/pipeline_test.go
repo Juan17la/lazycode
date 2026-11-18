@@ -13,7 +13,7 @@ func TestPipeline(t *testing.T) {
 	u.screen.SetSize(170, 45)
 	u.alt('a')
 	u.clickOn("◆")
-	u.clickOn("Pipeline")
+	u.clickOn("  Pipeline") // The menu's, not the ⛓ Pipeline button in the header.
 	u.wait("Setting up in")
 	u.key(tcell.KeyEnter)
 	u.wait("The prompt, for Plan:")

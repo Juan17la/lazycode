@@ -58,8 +58,8 @@ func (a *app) handleMouse(ev *tcell.EventMouse) {
 	pressed := left && !m.held
 	repeat := left && m.held // The same press, moved. Only a drag wants that, and none is going on.
 	m.held = left
-	a.message = ""
-	if pressed {
+	if pressed { // Only a new press: the release that ends a click mustn't wipe what that click said.
+		a.message = ""
 		if now := time.Now(); x == m.lastX && y == m.lastY && now.Sub(m.lastAt) < doubleClick {
 			m.clicks = m.clicks%3 + 1
 			m.lastAt = now

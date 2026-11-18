@@ -100,6 +100,12 @@ func init() {
 			}},
 			{label: "Undo Turn…", do: func(a *app) { a.chooseUndo() }},
 			{},
+			{label: "New Thread…", action: "session.new"},
+			{label: "Close Thread", action: "tab.close", do: func(a *app) {
+				if !a.doInAIMode("tab.close") {
+					a.message = "No thread or pipeline is open."
+				}
+			}},
 			{label: "Pipeline", do: func(a *app) { a.showPipeline() }, checked: func(a *app) bool { return a.pipeOn() }},
 			{label: "New Thread in a Worktree…", do: func(a *app) { a.chooseWorktreeTool() }},
 			{label: "Commit Thread…", do: func(a *app) { a.threadCommit() }},

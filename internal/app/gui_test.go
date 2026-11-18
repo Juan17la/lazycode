@@ -313,12 +313,12 @@ func TestTreeMenuRenamesAndDeletes(t *testing.T) {
 	u.release(x, y)
 	mx, my = u.find("Delete")
 	u.click(mx, my)
-	u.waitGone("a.txtx") // No question.
+	u.wait("Deleted a.txtx") // No question, and the message stays to read.
 	if _, err := os.Stat(filepath.Join(u.dir, "a.txtx")); err == nil {
 		t.Error("still there")
 	}
 	u.key(tcell.KeyCtrlZ)
-	u.wait("a.txtx")
+	u.wait("Brought back a.txtx")
 	if _, err := os.Stat(filepath.Join(u.dir, "a.txtx")); err != nil {
 		t.Error(err)
 	}

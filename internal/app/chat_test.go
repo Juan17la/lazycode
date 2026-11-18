@@ -294,3 +294,29 @@ func TestChatShadesMessagesAndCode(t *testing.T) {
 		t.Error("the shades don't stand apart")
 	}
 }
+
+func TestThreadHeaderButtons(t *testing.T) {
+	u := withTool(t, "claude", nil)
+	u.screen.SetSize(170, 45)
+	u.alt('a')
+	u.clickOn("✚ New thread")
+	u.wait("Start a session")
+	u.press("Claude Code")
+	u.key(tcell.KeyEnter)
+	u.wait("fake-model")
+
+	u.clickOn("× Close") // Asleep, and off the screen, but still on the list.
+	u.wait("Closed ")
+	u.wait("No thread open. Pick one from the list")
+
+	u.clickOn("⛓ Pipeline")
+	u.wait("Setting up in")
+	u.alt('q') // Alt+Q closes what's open here, as its × does.
+	u.waitGone("Setting up in")
+
+	u.screen.SetSize(80, 25) // Narrow: the buttons shrink to their icons, and still work.
+	u.post(tcell.NewEventResize(80, 25))
+	u.waitGone("⛓ Pipeline")
+	u.clickOn(" ⛓ ")
+	u.wait("◇ Plan")
+}

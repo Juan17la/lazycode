@@ -125,6 +125,15 @@ func (a *app) doInAIMode(action string) bool {
 		a.stepSession(1)
 	case "view.terminal": // The thread's own terminal, in a drawer (O5).
 		a.toggleDrawer()
+	case "tab.close": // What's open here is a thread or the pipeline, not a tab.
+		switch {
+		case a.sessions.cur != nil:
+			a.closeThread()
+		case a.pipeOn():
+			a.closePipeline()
+		default:
+			return false
+		}
 	case "split.right", "split.down", "view.move", "file.new", "terminal.new":
 		a.setOrchestrator(false)
 		return false // Code things, done in Code.
@@ -184,7 +193,8 @@ func (a *app) drawAIMode(st *dirState) {
 	if p := a.sessions.past; p != nil && e == nil {
 		x := a.put(right.x+1, right.y, maxX, "◷ "+p.Title, a.th.primary.Bold(true))
 		x = a.put(x, right.y, maxX, "  "+p.Harness+" · "+project.Collapse(p.Dir), a.th.muted)
-		a.putRight(right.y, x+2, maxX-1, p.Updated.Format("Mon 2 Jan 2006, 15:04"), a.th.muted)
+		bx := a.headerButtons(right.y, x+2, maxX-1, a.threadButtons(false))
+		a.putRight(right.y, x+2, bx-1, p.Updated.Format("Mon 2 Jan 2006, 15:04"), a.th.muted)
 		a.fillBorder(rect{right.x, right.y + 1, right.w, 1}, a.th.border)
 		a.drawPast(rect{right.x, right.y + 2, right.w, max(0, right.h-2)})
 		return
@@ -206,15 +216,16 @@ func (a *app) drawAIMode(st *dirState) {
 		if e.Worktree != "" {
 			x = a.put(x, right.y, maxX, "  ⎇ "+e.Worktree, a.th.icon["purple"])
 		}
-		if !e.Created.IsZero() {
-			a.putRight(right.y, x+2, maxX-1, "started "+e.Created.Format("Mon 2 Jan, 15:04"), a.th.muted)
-		}
+	}
+	bx := a.headerButtons(right.y, x+2, maxX-1, a.threadButtons(e != nil))
+	if e != nil && !e.Created.IsZero() {
+		a.putRight(right.y, x+2, bx-1, "started "+e.Created.Format("Mon 2 Jan, 15:04"), a.th.muted)
 	}
 	a.fillBorder(rect{right.x, right.y + 1, right.w, 1}, a.th.border)
 	content := rect{right.x, right.y + 2, right.w, max(0, right.h-2)}
 	switch {
 	case e == nil:
-		a.put(content.x+1, content.y+1, maxX, either(len(a.sessions.history) > 0, "No thread open. Enter on one in History reads it, and n starts one.", "No threads yet. n starts one, from the sidebar."), a.th.muted)
+		a.put(content.x+1, content.y+1, maxX, either(len(a.sessions.history) > 0 || len(a.sessions.entries) > 0, "No thread open. Pick one from the list, or ✚ New thread starts one.", "No threads yet. ✚ New thread starts one."), a.th.muted)
 		a.put(content.x+1, content.y+2, maxX, a.keyFor("ai.mode")+" goes back to Code.", a.th.muted)
 	case e.chat != nil && e.chat.diff != nil:
 		a.drawDiff(e, content)
@@ -238,6 +249,80 @@ func (a *app) drawAIMode(st *dirState) {
 			a.addTerminalHit(st, p, it, content)
 		}
 	}
+}
+
+// headerButton is a button at the right end of a header row.
+type headerButton struct {
+	label, short string // short is used when the labels don't all fit.
+	style        tcell.Style
+	run          func()
+}
+
+// threadButtons are the header's: a new thread, the pipeline, and closing the open thread.
+func (a *app) threadButtons(open bool) []headerButton {
+	buttons := []headerButton{
+		{" ✚ New thread ", " ✚ ", a.th.accent, a.openSessionPicker},
+		{" ⛓ Pipeline ", " ⛓ ", a.th.icon["cyan"], a.showPipeline},
+	}
+	if open {
+		buttons = append(buttons, headerButton{" × Close ", " × ", a.th.muted, a.closeThread})
+	}
+	return buttons
+}
+
+// headerButtons draws buttons ending at maxX, as many as fit after minX, and returns where they start.
+// The last button is the one kept to the right edge.
+func (a *app) headerButtons(y, minX, maxX int, buttons []headerButton) int {
+	full := 0
+	for _, b := range buttons {
+		full += runewidth.StringWidth(b.label) + 1
+	}
+	short := full > (maxX-minX)/2 // The labels take at most half the row, leaving the rest to what it's about.
+	x := maxX
+	for _, b := range slices.Backward(buttons) {
+		label := b.label
+		if short && b.short != "" {
+			label = b.short
+		}
+		w := runewidth.StringWidth(label)
+		if x-w < minX {
+			break
+		}
+		x -= w
+		a.put(x, y, x+w, label, b.style)
+		run := b.run
+		a.hits = append(a.hits, hit{area: rect{x, y, w, 1}, click: func(int, int, tcell.ModMask) { run() }})
+		x--
+	}
+	return x
+}
+
+// closeThread puts the open thread to sleep and closes it. Its chat is kept, and selecting it again
+// picks up where it left off. A chat in the middle of a turn is asked about first.
+func (a *app) closeThread() {
+	e := a.sessions.cur
+	if e == nil {
+		return
+	}
+	done := func() {
+		e.stopChat()
+		e.closeDrawer()
+		if e.tab != nil {
+			a.sleepEntry(e)
+		}
+		if a.sessions.cur == e {
+			a.sessions.cur = nil
+		}
+		a.tabFocused = false
+		a.saveSessions()
+		a.message = "Closed " + e.Name + ". Select it in the list to pick up where it left off."
+	}
+	// Only a chat says for sure that it's mid-turn. A tool in a terminal is closed as its tab always was.
+	if e.chat == nil || !e.chat.busy {
+		done()
+		return
+	}
+	a.ask(e.Name+" is working, and closing stops it.", choice{'c', "Close", done}, choice{'k', "Keep open", func() {}})
 }
 
 // fitTerm tells a terminal tab the size it's drawn at.

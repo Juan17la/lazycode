@@ -405,6 +405,27 @@ func (a *app) pipeStop() {
 	a.message = "The pipeline stopped. Its threads are still in the sidebar."
 }
 
+// closePipeline puts the pipeline away. A running one is asked about first, and its threads stay in
+// the sidebar either way.
+func (a *app) closePipeline() {
+	p := a.pipe
+	if p == nil {
+		return
+	}
+	done := func() {
+		if p.state == pipeRunning || p.state == pipeDeciding {
+			a.pipeStop()
+		}
+		a.pipe = nil
+		a.tabFocused = false
+	}
+	if p.state != pipeRunning && p.state != pipeDeciding {
+		done()
+		return
+	}
+	a.ask("The pipeline is running, and closing stops it. Its threads stay in the sidebar.", choice{'c', "Close", done}, choice{'k', "Keep running", func() {}})
+}
+
 // The columns' messages. Each agent gets the whole brief the first time, and what changed after.
 
 // pipeStage runs column i.
@@ -697,16 +718,16 @@ func (a *app) drawPipe(r rect) {
 	setup := p.state == pipeSetup
 	status, keys := p.hint()
 	x := a.put(r.x+1, r.y, maxX, "⛓ Pipeline", a.th.primary.Bold(true))
-	a.put(x+2, r.y, maxX, status, pick(p.state == pipeDeciding, a.th.success, a.th.muted))
+	buttons := []headerButton{{" ✚ New thread ", " ✚ ", a.th.accent, a.openSessionPicker}}
 	if setup && len(p.stages) < maxStages {
-		const add = "[+ column]"
-		bx := maxX - 1 - len(add)
-		a.put(bx, r.y, maxX, add, a.th.accent)
-		a.hits = append(a.hits, hit{area: rect{bx, r.y, len(add), 1}, click: func(int, int, tcell.ModMask) {
+		buttons = append(buttons, headerButton{" + Column ", " + ", a.th.accent, func() {
 			a.tabFocused = true
 			a.addStage()
 		}})
 	}
+	buttons = append(buttons, headerButton{" × Close ", " × ", a.th.muted, a.closePipeline})
+	bx := a.headerButtons(r.y, x+2, maxX-1, buttons) // The buttons come first, and the status gets what's left.
+	a.put(x+2, r.y, bx-1, status, pick(p.state == pipeDeciding, a.th.success, a.th.muted))
 	a.fillBorder(rect{r.x, r.y + 1, r.w, 1}, a.th.border)
 
 	// The columns that fit, scrolled to keep the selected one in sight.
