@@ -210,7 +210,7 @@ func (a *app) selectEntry(e *sessionEntry) {
 			a.sessions.sel = i
 			return
 		}
-		maps.DeleteFunc(a.sessions.folded, func(key string, _ bool) bool { return key != historyKey })
+		maps.DeleteFunc(a.sessions.folded, func(key string, _ bool) bool { return !strings.HasPrefix(key, historyKey) })
 	}
 }
 
@@ -649,11 +649,14 @@ func (a *app) drawSessions(r rect) {
 			a.drawThreadRow(row, x, y, maxX, sel)
 			continue
 		}
-		if p := row.past; p != nil {
-			date := when(p.Updated, now)
-			end := maxX - runewidth.StringWidth(date) - 1
-			a.put(end, y, maxX, date, pick(sel, a.th.active, a.th.muted))
-			a.put(x, y, end-1, runewidth.Truncate("◷ "+p.Title, end-1-x, "…"), pick(sel, a.th.active, pick(s.past == p, a.th.primary, a.th.muted)))
+		if p := row.past; p != nil { // Its title, and where it ran: the period's heading says when.
+			where := "" // The title comes first: the folder only shows in a wide sidebar.
+			if maxX-x >= 44 {
+				where = runewidth.Truncate(filepath.Base(p.Dir), 14, "…")
+			}
+			end := maxX - runewidth.StringWidth(where) - 1
+			a.put(end, y, maxX, where, pick(sel, a.th.active, a.th.muted))
+			a.put(x, y, end-1, runewidth.Truncate(p.Title, end-1-x, "…"), pick(sel, a.th.active, pick(s.past == p, a.th.primary.Bold(true), a.th.primary)))
 			continue
 		}
 		if row.e == nil { // A heading: a project, a folder, or one of the sections under the threads.
@@ -667,6 +670,8 @@ func (a *app) drawSessions(r rect) {
 				style = a.th.icon["cyan"].Bold(true)
 			case row.key == historyKey:
 				style = a.th.icon["purple"].Bold(true)
+			case strings.HasPrefix(row.key, historyKey): // A period of History.
+				style = a.th.muted.Italic(true)
 			}
 			a.put(x, y, maxX, either(s.folded[row.key], "▸ ", "▾ ")+row.label, pick(sel, a.th.active.Bold(true), style))
 			continue

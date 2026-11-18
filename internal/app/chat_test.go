@@ -109,7 +109,7 @@ func TestNativeChat(t *testing.T) {
 	u.wait("Allowed once")
 
 	u.key(tcell.KeyBacktab)
-	u.wait("fake-model  acceptEdits")
+	u.wait("⏵⏵ accept edits · Shift+Tab") // On the composer's edge too.
 
 	u.press("/re") // The tool's commands.
 	u.wait("/review")

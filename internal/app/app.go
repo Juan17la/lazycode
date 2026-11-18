@@ -149,7 +149,7 @@ func newApp(screen tcell.Screen, projects []project.Project, dir, startup string
 	a.playSaved = run.NewSaved(a.settingsPath("directories.toml"))
 	a.sessions.send = func(title, body string) { go notify.Send(title, body) } //nolint:errcheck // The green detail still shows.
 	a.sessions.cpuOf = session.TreeCPU
-	a.sessions.folded = map[string]bool{historyKey: true} // History starts folded.
+	a.sessions.folded = map[string]bool{historyKey: true, periodKey(3): true, periodKey(4): true} // History starts folded, and its older periods.
 	return a
 }
 

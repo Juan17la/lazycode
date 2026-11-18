@@ -96,7 +96,9 @@ func TestHistoryReadsThenResumes(t *testing.T) {
 	u.alt('a')
 	u.wait("History (1)")
 	u.key(tcell.KeyEnter) // Unfold it.
-	u.wait("◷ Fix the login")
+	u.wait("Today  1")    // Grouped by when.
+	u.wait("Fix the login")
+	u.key(tcell.KeyDown)
 	u.key(tcell.KeyDown)
 	u.key(tcell.KeyEnter) // Read it.
 	u.wait("The cookie was late.")
@@ -108,7 +110,7 @@ func TestHistoryReadsThenResumes(t *testing.T) {
 	u.key(tcell.KeyCtrlBackslash) // Archived: off the list, and not back in History.
 	u.key(tcell.KeyDelete)
 	u.wait("is deleted from the list")
-	u.waitGone("◷ Fix the login")
+	u.waitGone("Today  1")
 	u.waitGone("History (1)")
 }
 

@@ -219,7 +219,7 @@ func (a *app) drawAIMode(st *dirState) {
 	case e.chat != nil && e.chat.diff != nil:
 		a.drawDiff(e, content)
 	case e.chat != nil:
-		a.drawChat(e, content)
+		a.drawChat(e, readable(content))
 	case e.tab == nil || e.tab.term == nil:
 		a.put(content.x+1, content.y+1, maxX, e.Name+" is asleep, and Enter in the tree resumes it.", a.th.muted)
 	default:

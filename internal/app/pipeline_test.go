@@ -1,6 +1,8 @@
 package app
 
 import (
+	"time"
+
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -57,5 +59,17 @@ func TestVerdictAndJunctions(t *testing.T) {
 	}
 	if junction(true, true, true, true) != '┼' || junction(false, true, false, true) != '┌' || junction(true, false, true, false) != '┘' {
 		t.Error("wrong junction")
+	}
+}
+
+func TestPeriod(t *testing.T) {
+	now := time.Date(2026, 11, 18, 10, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		t    time.Time
+		want int
+	}{{now.Add(-time.Hour), 0}, {now.Add(-12 * time.Hour), 1}, {now.AddDate(0, 0, -5), 2}, {now.AddDate(0, 0, -20), 3}, {now.AddDate(-1, 0, 0), 4}} {
+		if got := period(c.t, now); got != c.want {
+			t.Errorf("period(%v) = %s, want %s", c.t, periods[got], periods[c.want])
+		}
 	}
 }

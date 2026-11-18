@@ -617,6 +617,30 @@ type chatLine struct {
 // chatGutter is the columns before a chat line's text: a space, the mark, a space.
 const chatGutter = 3
 
+// chatMaxW is the widest a chat's column gets, so lines stay easy to read on a wide screen.
+const chatMaxW = 110
+
+// readable is the column a chat is drawn in: a margin on each side, centred once it reaches chatMaxW.
+func readable(r rect) rect {
+	pad := max(pick(r.w >= 60, 3, 1), (r.w-chatMaxW)/2)
+	return rect{r.x + pad, r.y, r.w - 2*pad, r.h}
+}
+
+// modeBadge is how a permission mode reads, in the colour that warns how far the agent may go.
+func modeBadge(mode string) (string, string) {
+	switch mode {
+	case "plan":
+		return "⏸ plan mode", "cyan"
+	case "acceptEdits":
+		return "⏵⏵ accept edits", "yellow"
+	case "auto":
+		return "⏵⏵ auto", "green"
+	case "bypassPermissions":
+		return "⚠ bypass permissions", "red"
+	}
+	return "ask before edits", ""
+}
+
 // itemsOf makes a saved session's turns into a chat's items.
 func itemsOf(turns []session.Turn) []*chatItem {
 	var items []*chatItem
@@ -790,6 +814,10 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 	}
 	composer := status - len(inputLines)
 	a.fillBorder(rect{r.x, composer - 1, r.w, 1}, pick(focused, a.th.borderFocus, a.th.border))
+	if label, colour := modeBadge(c.mode); colour != "" { // On the composer's edge, where it can't be missed.
+		label = " " + label + " · Shift+Tab "
+		a.put(maxX-1-runewidth.StringWidth(label), composer-1, maxX, label, a.th.icon[colour].Bold(true))
+	}
 	var above []string
 	switch {
 	case len(c.suggest) > 0:
@@ -864,11 +892,17 @@ func (a *app) drawChatStatus(c *chat, r rect) {
 	model := " ✻ " + either(c.model == "", "Claude Code", c.model) + " "
 	x := a.put(r.x+1, r.y, maxX, model, a.pill("purple"))
 	a.hits = append(a.hits, hit{area: rect{r.x + 1, r.y, x - r.x - 1, 1}, click: func(int, int, tcell.ModMask) { a.chooseModel() }})
-	modeStyle := map[string]tcell.Style{"acceptEdits": a.th.icon["yellow"], "plan": a.th.icon["cyan"], "bypassPermissions": a.th.icon["red"]}[c.mode]
-	if modeStyle == (tcell.Style{}) {
-		modeStyle = a.th.muted
+	label, colour := modeBadge(c.mode)
+	if r.w < 60 { // Narrow: the mode's short name, so the numbers after it still fit.
+		label = c.mode
 	}
-	x = a.put(x+1, r.y, maxX, c.mode, modeStyle)
+	mx := x + 1
+	if colour == "" {
+		x = a.put(x+1, r.y, maxX, label, a.th.muted)
+	} else {
+		x = a.put(x+1, r.y, maxX, " "+label+" ", a.pill(colour))
+	}
+	a.hits = append(a.hits, hit{area: rect{mx, r.y, x - mx, 1}, click: func(int, int, tcell.ModMask) { a.chooseMode() }})
 	if c.effort != "" {
 		x = a.put(x, r.y, maxX, " · "+c.effort+" effort", a.th.muted)
 	}
