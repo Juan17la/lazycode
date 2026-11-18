@@ -4,6 +4,10 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting or renaming a file that's open in a tab now works: the tab closes first (a renamed file reopens under its new name), and unsaved changes are asked about. Before, it only said to close the tabs, and clicking a file opens it, so it nearly always refused.
+
 ### Added
 
 - **Orchestrator** (Alt+A, or ◆ at the left of the menu bar): the whole window switches between Code, the editor with no AI in it, and Orchestrator, for AI threads. Each mode keeps where you were.

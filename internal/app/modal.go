@@ -851,26 +851,61 @@ func (a *app) openNewIn(base string, folder bool) {
 	}})
 }
 
-// openInside reports whether a tab shows path or something under it. A tab keeps its path, so renaming
-// or deleting under it would have the next save bring the old file back.
-func (a *app) openInside(path string) bool {
+// tabsInside returns the tabs showing path or something under it, each with its pane.
+func (a *app) tabsInside(path string) (found []openTab) {
 	for _, st := range a.dirs {
 		for _, p := range st.panes() {
 			for _, it := range p.tabs {
 				if it.ed != nil && (it.ed.File.Path == path || strings.HasPrefix(it.ed.File.Path, path+string(filepath.Separator))) {
-					return true
+					found = append(found, openTab{st, p, it})
 				}
 			}
 		}
 	}
-	return false
+	return found
+}
+
+type openTab struct {
+	st *dirState
+	p  *pane
+	it *tabItem
+}
+
+// closeTabsInside closes the tabs on path, which a delete or rename would leave pointing at nothing, and
+// then runs then. Unsaved changes are asked about first, since the trash only keeps what's on disk.
+// then learns whether path itself was open, so a renamed file can come back in a tab.
+func (a *app) closeTabsInside(path, verb string, then func(wasOpen bool)) {
+	tabs := a.tabsInside(path)
+	var unsaved []string
+	for _, t := range tabs {
+		if t.it.ed.File.Modified() && !slices.Contains(unsaved, t.it.name()) {
+			unsaved = append(unsaved, t.it.name())
+		}
+	}
+	proceed := func() {
+		wasOpen := false
+		for _, t := range tabs {
+			wasOpen = wasOpen || t.it.ed.File.Path == path
+			if t.it.ed.File.Modified() {
+				a.recovery.Discard(t.it.ed.File.Path)
+			}
+			a.removeTab(t.st, t.p, t.it)
+		}
+		if len(tabs) > 0 {
+			a.tabFocused = false
+		}
+		then(wasOpen)
+	}
+	if len(unsaved) == 0 {
+		proceed()
+		return
+	}
+	a.ask(fmt.Sprintf("%s has unsaved changes. %s %s anyway, losing them?", strings.Join(unsaved, ", "), verb, filepath.Base(path)),
+		choice{'y', verb, proceed},
+		choice{'c', "Cancel", func() {}})
 }
 
 func (a *app) openRename(path string) {
-	if a.openInside(path) {
-		a.message = "Close the tabs in " + filepath.Base(path) + " first."
-		return
-	}
 	name := filepath.Base(path)
 	submit := func() {
 		text := strings.TrimSpace(name)
@@ -888,11 +923,16 @@ func (a *app) openRename(path string) {
 			a.message = text + " already exists."
 			return
 		}
-		if err := os.Rename(path, target); err != nil {
-			a.message = "Can't rename: " + err.Error()
-			return
-		}
-		a.tree().Refresh()
+		a.closeTabsInside(path, "Rename", func(wasOpen bool) {
+			if err := os.Rename(path, target); err != nil {
+				a.message = "Can't rename: " + err.Error()
+				return
+			}
+			a.tree().Refresh()
+			if wasOpen { // The file stays in front of you, under its new name.
+				a.openFile(a.dir(), target)
+			}
+		})
 	}
 	a.openModal(&modal{title: "✎ Rename " + filepath.Base(path), hint: "Enter rename   Esc cancel", submit: submit, build: func() []modalRow {
 		return []modalRow{{label: "Name", input: &name}}
