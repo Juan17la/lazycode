@@ -245,3 +245,52 @@ func TestChatQuestions(t *testing.T) {
 	u.wait("got Blue and S, L")
 	u.wait("Answered: Blue; S, L")
 }
+
+func TestChatScrolledUpHoldsStill(t *testing.T) {
+	c := &chat{}
+	if first := c.place(100, 20); first != 80 {
+		t.Fatalf("following the end shows from %d", first)
+	}
+	if first := c.place(110, 20); first != 90 { // New text scrolls in.
+		t.Fatalf("following the end shows from %d", first)
+	}
+	c.scroll = 30 // Scrolled up, reading from line 60.
+	c.place(110, 20)
+	if first := c.place(150, 20); first != 60 {
+		t.Fatalf("40 new lines moved the view to %d", first)
+	}
+	c.scroll = 0
+	if first := c.place(150, 20); first != 130 {
+		t.Fatalf("back at the end, it shows from %d", first)
+	}
+}
+
+func TestChatShadesMessagesAndCode(t *testing.T) {
+	a := &app{th: themeFor("dark")}
+	c := &chat{items: []*chatItem{
+		{kind: ciUser, text: "make it faster"},
+		{kind: ciText, text: "Here:\n```go\nfunc f() {}\n```\nDone."},
+	}}
+	lines := a.chatLines(&sessionEntry{}, c, "claude", 60)
+	var mine, code int
+	for _, l := range lines {
+		if strings.Contains(l.text, "```") {
+			t.Errorf("a fence shows: %q", l.text)
+		}
+		switch l.fill {
+		case a.th.mine:
+			mine++
+		case a.th.code:
+			code++
+		}
+	}
+	if mine != 3 { // A line of room, the message, a line of room.
+		t.Errorf("%d lines on the user's shade", mine)
+	}
+	if code != 3 { // The language, the code, the bottom.
+		t.Errorf("%d lines on code's shade", code)
+	}
+	if a.th.mine == a.th.bg || a.th.code == a.th.bg || a.th.mine == a.th.code {
+		t.Error("the shades don't stand apart")
+	}
+}

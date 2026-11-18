@@ -6,10 +6,12 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- In Orchestrator's chat, scrolling up holds still while new text arrives, Page Up and Down move a screen at a time, and a ↓ pill says how much is below and jumps back to it.
 - Deleting or renaming a file that's open in a tab now works: the tab closes first (a renamed file reopens under its new name), and unsaved changes are asked about. Before, it only said to close the tabs, and clicking a file opens it, so it nearly always refused.
 
 ### Added
 
+- Orchestrator's chat shows your messages on a tinted shade with room around them, and code and command output on a block of their own, with the language named instead of the raw fence.
 - **Orchestrator** (Alt+A, or ◆ at the left of the menu bar): the whole window switches between Code, the editor with no AI in it, and Orchestrator, for AI threads. Each mode keeps where you were.
 - **History**: the past sessions of Claude Code, Codex and OpenCode, from every project. Read one, resume it, fork it (F), pin it (P), rename it (F2), archive it (Delete) or search everything (/). The tools' own files are never written. It's grouped by Today, Yesterday, This week, This month and Earlier, the last two folded, and shows each session's folder when the sidebar is wide enough.
 - **Native chat** for Claude Code threads: highlighted answers, folded tool calls, approvals and Claude's questions in the chat, a composer with @ files, / commands, history and a queue, Esc twice to interrupt, model, effort and permission mode (a coloured badge on the composer's edge when edits aren't asked for, like plan mode or accept edits), and the context and cost. The chat sits in a column with margins, no wider than 110 columns. Open in Terminal shows the same chat in the tool's own screen.
