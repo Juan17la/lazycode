@@ -8,10 +8,14 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 - A message set by a click, such as "Deleted a.txt. Ctrl+Z brings it back.", stays on the status line. The button's release used to wipe it at once.
 - In Orchestrator's chat, scrolling up holds still while new text arrives, Page Up and Down move a screen at a time, and a ↓ pill says how much is below and jumps back to it.
+- A pipeline no longer stalls without a word when an agent asks to run a command: its box said "needs you" while the text under the flow said "Working…". The request now shows there, y, a or n answers it from the pipeline, and the pipeline's header and the sidebar say which agent is waiting.
+- Orchestrator's header buttons stay in sight when a thread's name or folder is long. They used to be pushed off, leaving no way back to the pipeline from an agent's thread but the ◆ menu.
 - Deleting or renaming a file that's open in a tab now works: the tab closes first (a renamed file reopens under its new name), and unsaved changes are asked about. Before, it only said to close the tabs, and clicking a file opens it, so it nearly always refused.
 
 ### Added
 
+- Orchestrator's sidebar has New, Pipeline and Close under its title, and while there's a pipeline, a line with what it's doing (or which agent needs you) that opens it.
+- A pipeline's decisions (approve the plan, correct failed tests, approve the work) show over the agent's text in the pipeline, not only in the status line.
 - Orchestrator's header has buttons to start a new thread, open the pipeline, and close what's open (the pipeline asks first if it's running). Narrow windows show them as icons. The ◆ menu has New Thread and Close Thread too, and Alt+Q closes a thread or the pipeline as it closes a tab in Code.
 - Orchestrator's chat shows your messages on a tinted shade with room around them, and code and command output on a block of their own, with the language named instead of the raw fence.
 - **Orchestrator** (Alt+A, or ◆ at the left of the menu bar): the whole window switches between Code, the editor with no AI in it, and Orchestrator, for AI threads. Each mode keeps where you were.

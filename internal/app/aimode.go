@@ -190,34 +190,41 @@ func (a *app) drawAIMode(st *dirState) {
 	}
 	e := a.sessions.cur
 	maxX := right.x + right.w
+	// The header's order of priority: the name, cut at half the row so a long one leaves room for the
+	// rest, its worktree, the buttons, and last the folder, which is cut first.
+	short := func(x int, name string) string {
+		return runewidth.Truncate(name, max(10, right.w/2)-(x-right.x), "…")
+	}
 	if p := a.sessions.past; p != nil && e == nil {
-		x := a.put(right.x+1, right.y, maxX, "◷ "+p.Title, a.th.primary.Bold(true))
-		x = a.put(x, right.y, maxX, "  "+p.Harness+" · "+project.Collapse(p.Dir), a.th.muted)
+		x := a.put(right.x+1, right.y, maxX-1, short(right.x+1, "◷ "+p.Title), a.th.primary.Bold(true))
 		bx := a.headerButtons(right.y, x+2, maxX-1, a.threadButtons(false))
+		x = a.put(x, right.y, bx-1, "  "+p.Harness+" · "+project.Collapse(p.Dir), a.th.muted)
 		a.putRight(right.y, x+2, bx-1, p.Updated.Format("Mon 2 Jan 2006, 15:04"), a.th.muted)
 		a.fillBorder(rect{right.x, right.y + 1, right.w, 1}, a.th.border)
 		a.drawPast(rect{right.x, right.y + 2, right.w, max(0, right.h-2)})
 		return
 	}
-	x := a.put(right.x+1, right.y, maxX, "No thread open", a.th.muted)
+	x := a.put(right.x+1, right.y, maxX-1, "No thread open", a.th.muted)
 	if e != nil {
-		x = a.put(right.x+1, right.y, maxX, e.marker()+" ", a.th.accent)
-		x = a.put(x, right.y, maxX, e.Name, a.th.primary.Bold(true))
+		x = a.put(right.x+1, right.y, maxX-1, e.marker()+" ", a.th.accent)
+		x = a.put(x, right.y, maxX-1, short(x, e.Name), a.th.primary.Bold(true))
 		if e.tab != nil && e.tab.term != nil {
 			if done, code := e.tab.term.Exited(); done {
-				x = a.put(x, right.y, maxX, fmt.Sprintf(" [exit %d]", code), a.th.err)
+				x = a.put(x, right.y, maxX-1, fmt.Sprintf(" [exit %d]", code), a.th.err)
 			}
 		}
+		if e.Worktree != "" {
+			x = a.put(x, right.y, maxX-1, "  ⎇ "+e.Worktree, a.th.icon["purple"])
+		}
+	}
+	bx := a.headerButtons(right.y, x+2, maxX-1, a.threadButtons(e != nil))
+	if e != nil {
 		where := project.Collapse(e.home())
 		if !strings.HasPrefix(e.Name, e.Harness) {
 			where = e.Harness + " · " + where
 		}
-		x = a.put(x, right.y, maxX, "  "+where, a.th.muted)
-		if e.Worktree != "" {
-			x = a.put(x, right.y, maxX, "  ⎇ "+e.Worktree, a.th.icon["purple"])
-		}
+		x = a.put(x, right.y, bx-1, "  "+where, a.th.muted)
 	}
-	bx := a.headerButtons(right.y, x+2, maxX-1, a.threadButtons(e != nil))
 	if e != nil && !e.Created.IsZero() {
 		a.putRight(right.y, x+2, bx-1, "started "+e.Created.Format("Mon 2 Jan, 15:04"), a.th.muted)
 	}
@@ -360,6 +367,33 @@ func (a *app) drawSidebarFrame(r rect, style tcell.Style) {
 	}
 	a.fillBorder(rect{r.x, r.y + 1, r.w, 1}, style)
 	list := rect{r.x + 1, r.y + 1, r.w - 2, r.h - 1}
+	if r.h >= 8 { // The actions, and the pipeline's state while there's one, over the threads.
+		y := r.y + 2
+		buttons := []headerButton{
+			{"✚ New", "", a.th.accent, a.openSessionPicker},
+			{"⛓ Pipeline", "", a.th.icon["cyan"], a.showPipeline},
+		}
+		if a.sessions.cur != nil || a.pipeOn() {
+			buttons = append(buttons, headerButton{"× Close", "", a.th.muted, func() { a.doInAIMode("tab.close") }})
+		}
+		x := r.x + 2
+		for _, b := range buttons {
+			w := runewidth.StringWidth(b.label)
+			if x+w > maxX-1 {
+				break
+			}
+			a.put(x, y, x+w, b.label, b.style.Bold(true))
+			a.hits = append(a.hits, hit{area: rect{x - 1, y, w + 2, 1}, click: func(int, int, tcell.ModMask) { b.run() }})
+			x += w + 3
+		}
+		if a.pipe != nil {
+			y++
+			text, st := a.pipeStatus()
+			a.put(r.x+2, y, maxX-1, runewidth.Truncate("⛓ "+text, r.w-3, "…"), st)
+			a.hits = append(a.hits, hit{area: rect{r.x, y, r.w, 1}, click: func(int, int, tcell.ModMask) { a.showPipeline() }})
+		}
+		list.y, list.h = y, list.h-(y-r.y-1)
+	}
 	if r.h >= 12 { // The foot: a rule, the folder, the date.
 		foot := r.y + r.h - 2
 		list.h -= 3

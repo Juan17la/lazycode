@@ -608,6 +608,16 @@ func (a *app) pipeKey(ev *tcell.EventKey) {
 		}
 		return
 	}
+	if i, k := p.asking(); i >= 0 && p.state == pipeRunning && (name == "y" || name == "a" || name == "n") {
+		p.sel, p.ag = i, k
+		e := p.stages[i].agents[k].e
+		if it := e.chat.pendingApproval(); it.questions != nil {
+			a.message = "It asks a question: Enter opens its thread to answer it."
+		} else {
+			a.answerTool(e, it, name != "n", name == "a")
+		}
+		return
+	}
 	st := p.stages[p.sel]
 	ag := st.agents[p.ag]
 	setup := p.state == pipeSetup
@@ -696,6 +706,9 @@ func (p *pipeline) hint() (string, string) {
 		return "Setting up in " + project.Collapse(p.dir),
 			"Enter " + either(p.stages[p.sel].kind == stPlan, "prompt", "task") + "  m model  e effort  c constraints  +/- agent  a/Del column  p mode (" + p.mode + ")  r run"
 	case pipeRunning:
+		if i, k := p.asking(); i >= 0 {
+			return "Working: " + p.name(p.run), "y allow  a always  n deny (" + p.agentName(i, k) + ")  Enter opens its thread  x stop"
+		}
 		return "Working: " + p.name(p.run), "←→↑↓ agent  Enter opens its thread  x stop"
 	case pipeDeciding:
 		return "Waiting for you", "d decide  Enter opens an agent's thread  x stop"
@@ -703,6 +716,40 @@ func (p *pipeline) hint() (string, string) {
 		return "Done", "Enter on Report opens it  n new pipeline"
 	}
 	return "Stopped", "Enter opens an agent's thread  n new pipeline"
+}
+
+// asking is the agent waiting for the user to answer an approval or a question: the selected one if
+// it is, else the first. -1, -1 when none is.
+func (p *pipeline) asking() (int, int) {
+	waits := func(ag *pipeAgent) bool { return ag.e != nil && ag.e.chat != nil && ag.e.chat.pendingApproval() != nil }
+	if waits(p.stages[p.sel].agents[p.ag]) {
+		return p.sel, p.ag
+	}
+	for i, st := range p.stages {
+		for k, ag := range st.agents {
+			if waits(ag) {
+				return i, k
+			}
+		}
+	}
+	return -1, -1
+}
+
+// pipeStatus is the pipeline in a line, for its header and the sidebar: an agent waiting on the user
+// first, then what it's doing.
+func (a *app) pipeStatus() (string, tcell.Style) {
+	p := a.pipe
+	if i, k := p.asking(); i >= 0 {
+		return "● Needs you: " + p.agentName(i, k), a.th.success.Bold(true)
+	}
+	status, _ := p.hint()
+	switch p.state {
+	case pipeDeciding:
+		return status, a.th.success.Bold(true)
+	case pipeRunning:
+		return status, a.th.accent
+	}
+	return status, a.th.muted
 }
 
 // settings is how an agent's model and effort read.
@@ -716,7 +763,7 @@ func (a *app) drawPipe(r rect) {
 	p := a.pipe
 	maxX := r.x + r.w
 	setup := p.state == pipeSetup
-	status, keys := p.hint()
+	_, keys := p.hint()
 	x := a.put(r.x+1, r.y, maxX, "⛓ Pipeline", a.th.primary.Bold(true))
 	buttons := []headerButton{{" ✚ New thread ", " ✚ ", a.th.accent, a.openSessionPicker}}
 	if setup && len(p.stages) < maxStages {
@@ -727,7 +774,8 @@ func (a *app) drawPipe(r rect) {
 	}
 	buttons = append(buttons, headerButton{" × Close ", " × ", a.th.muted, a.closePipeline})
 	bx := a.headerButtons(r.y, x+2, maxX-1, buttons) // The buttons come first, and the status gets what's left.
-	a.put(x+2, r.y, bx-1, status, pick(p.state == pipeDeciding, a.th.success, a.th.muted))
+	status, style := a.pipeStatus()
+	a.put(x+2, r.y, bx-1, status, style)
 	a.fillBorder(rect{r.x, r.y + 1, r.w, 1}, a.th.border)
 
 	// The columns that fit, scrolled to keep the selected one in sight.
@@ -828,7 +876,17 @@ func (a *app) drawPipe(r rect) {
 	}
 
 	y := cardY + cardH
-	a.put(r.x+1, y, maxX, keys, a.th.muted)
+	keyStyle := a.th.muted
+	if _, k := p.asking(); k >= 0 && p.state == pipeRunning {
+		keyStyle = a.th.success.Bold(true)
+	}
+	if p.state == pipeDeciding && len(a.prompts) > 0 { // The question waiting, which the status line also asks.
+		keys, keyStyle = "▶ "+a.prompts[0].text, a.th.success.Bold(true)
+		for _, c := range a.prompts[0].choices {
+			keys += fmt.Sprintf("  [%c] %s", c.key, c.label)
+		}
+	}
+	a.put(r.x+1, y, maxX, keys, keyStyle)
 	a.fillBorder(rect{r.x, y + 1, r.w, 1}, a.th.border)
 	a.pipeText(rect{r.x + 1, y + 2, r.w - 2, r.y + r.h - y - 2})
 }
@@ -917,6 +975,13 @@ func (a *app) pipeText(r rect) {
 		text = "Model and effort: " + ag.settings() + "\n" +
 			"Task: " + either(ag.task == "", "a share of the column's work (Enter gives it one)", ag.task) + "\n" +
 			"Column constraints: " + either(st.rules == "", "none (c adds them)", st.rules)
+	case ag.e != nil && ag.e.chat != nil && ag.e.chat.pendingApproval() != nil:
+		it := ag.e.chat.pendingApproval()
+		title = ag.e.Name + " needs you"
+		text = "◆ " + it.tool + " asks to run: " + it.input + "\n\n[y] Allow once   [a] Always   [n] Deny   Enter opens its thread"
+		if it.questions != nil {
+			text = "◆ It asks you a question. Enter opens its thread to answer it."
+		}
 	case ag.e != nil:
 		title, text = ag.e.Name+": last answer", lastReply(ag.e.chat)
 		if ag.e.chat != nil && ag.e.chat.busy {

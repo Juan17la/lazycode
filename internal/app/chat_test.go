@@ -76,6 +76,9 @@ func runFakeClaude() {
 			say(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"make test"}}}`)
 		case m.Type == "user" && m.Message.Content == "slow":
 			say(`{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"thinking hard"}}}`)
+		case m.Type == "user" && strings.HasPrefix(m.Message.Content, "You are implementation agent"): // Asks first, as a real one does.
+			say(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"go build"}}]}}`)
+			say(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"go build"}}}`)
 		case m.Type == "user" && strings.HasPrefix(m.Message.Content, "You are test agent"):
 			say(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"all checks ran\nVERDICT: PASS"}]}}`)
 			say(`{"type":"result","subtype":"success"}`)
@@ -316,7 +319,7 @@ func TestThreadHeaderButtons(t *testing.T) {
 
 	u.screen.SetSize(80, 25) // Narrow: the buttons shrink to their icons, and still work.
 	u.post(tcell.NewEventResize(80, 25))
-	u.waitGone("⛓ Pipeline")
+	u.waitGone("✚ New thread") // The sidebar's ⛓ Pipeline stays.
 	u.clickOn(" ⛓ ")
 	u.wait("◇ Plan")
 }

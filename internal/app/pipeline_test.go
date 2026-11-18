@@ -38,6 +38,11 @@ func TestPipeline(t *testing.T) {
 	u.wait("echo: You are the planning agent")
 	u.wait("- Part 2: the counter")
 	u.press("a")
+	u.wait("Needs you: Implement") // Each implementer asks to run a command, answered from the pipeline.
+	u.wait("Bash asks to run: go build")
+	u.press("y")
+	u.waitCount("✓ done", 2)
+	u.press("y")
 	u.wait("Approve it for the report?") // Both implemented, both tests passed, the docs were written.
 	u.waitCount("✓ pass", 2)
 	u.press("a")
