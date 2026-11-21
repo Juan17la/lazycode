@@ -35,6 +35,7 @@ var palettes = map[string]palette{
 // by region, so that no drawing code has to know which region it's in.
 type theme struct {
 	bg, panel, bar         tcell.Color
+	mine, code             tcell.Color // Behind the user's messages in a chat, and behind code.
 	fg                     tcell.Color
 	primary, accent, muted tcell.Style
 	active                 tcell.Style // Whatever has focus, and selections.
@@ -76,6 +77,7 @@ func themeWith(name string, custom map[string]string) theme {
 	fg := func(key string) tcell.Style { return plain.Foreground(c(key)) }
 	th := theme{
 		bg: c("bg"), panel: c("panel"), bar: c("bar"), fg: c("fg"),
+		mine: blend(c("bg"), c("accent"), 15), code: blend(c("bg"), c("fg"), 7),
 		primary:      plain,
 		accent:       fg("accent").Bold(true),
 		muted:        fg("muted"),
@@ -191,6 +193,14 @@ func (a *app) paintBackground(st *dirState, w, h int) {
 			}
 		}
 	}
+}
+
+// blend mixes percent of over into base, as if over were laid on top at that opacity.
+func blend(base, over tcell.Color, percent int32) tcell.Color {
+	r1, g1, b1 := base.RGB()
+	r2, g2, b2 := over.RGB()
+	mix := func(a, b int32) int32 { return a + (b-a)*percent/100 }
+	return tcell.NewRGBColor(mix(r1, r2), mix(g1, g2), mix(b1, b2))
 }
 
 func bgOf(s tcell.Style) tcell.Color {

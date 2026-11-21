@@ -59,6 +59,14 @@ func (a *app) groupName(g menuGroup) string {
 	return either(a.aiMode, "◆ Orchestrator", "◆ Code")
 }
 
+// menuLabel is a menu's name on the bar. The first, the mode, is a label with room around it.
+func (a *app) menuLabel(i int) string {
+	return either(i == 0, " "+a.groupName(menuBar[i])+" ", a.groupName(menuBar[i]))
+}
+
+// menuGap is the room between the bar's names, more when the window is wide.
+func menuGap(w int) int { return pick(w >= 120, 2, 1) }
+
 // menuBar is filled in by init, because its items call code that opens the menus.
 var menuBar []menuGroup
 
@@ -92,6 +100,13 @@ func init() {
 			}},
 			{label: "Undo Turn…", do: func(a *app) { a.chooseUndo() }},
 			{},
+			{label: "New Thread…", action: "session.new"},
+			{label: "Close Thread", action: "tab.close", do: func(a *app) {
+				if !a.doInAIMode("tab.close") {
+					a.message = "No thread or pipeline is open."
+				}
+			}},
+			{label: "Pipeline", do: func(a *app) { a.showPipeline() }, checked: func(a *app) bool { return a.pipeOn() }},
 			{label: "New Thread in a Worktree…", do: func(a *app) { a.chooseWorktreeTool() }},
 			{label: "Commit Thread…", do: func(a *app) { a.threadCommit() }},
 			{label: "Merge Thread Back", do: func(a *app) { a.threadMerge() }},
@@ -197,7 +212,9 @@ func init() {
 			{label: "Run This Folder", action: "run.play"},
 			{},
 			{label: "Show or Hide Dock", action: "view.terminal"},
-		}, (*app).openTerminalHub},
+			{},
+			{label: "Running Here…", do: (*app).openTerminalHub},
+		}, nil},
 		{"Git", []menuItem{
 			{label: "Show Changes", action: "view.git"},
 			{label: "Commit…", do: gitThen((*app).gitCommit)},
@@ -218,10 +235,11 @@ func init() {
 			{label: "All Commands…", do: (*app).openCommandList},
 			{},
 			{label: "Documentation and Support…", do: (*app).openLinks},
+			{label: "Tips…", do: (*app).openTips},
 			{},
 			{label: "Install Latest Version", command: "update"},
 			{label: "About LazyCode…", do: (*app).openAbout},
-		}, (*app).openHelpHub},
+		}, nil},
 	}
 }
 
@@ -289,9 +307,9 @@ func (a *app) openMenuBar(group int) {
 		a.menu = &openMenu{group: 0, x: 0, y: 1, items: allMenus()}
 		return
 	}
-	x := 1
-	for _, g := range menuBar[:group] {
-		x += runewidth.StringWidth(a.groupName(g)) + 1
+	x := 0
+	for i := range group {
+		x += runewidth.StringWidth(a.menuLabel(i)) + menuGap(w)
 	}
 	a.menu = &openMenu{group: group, x: x, y: 1, items: menuBar[group].items}
 }
@@ -341,14 +359,16 @@ func (a *app) drawMenuBar(w int) {
 		x = a.put(0, 0, w, " ≡ ", a.th.accent)
 		a.hits = append(a.hits, hit{area: rect{0, 0, x, 1}, click: func(int, int, tcell.ModMask) { a.openMenuBar(0) }})
 	} else {
-		x = 1
-		for i, group := range menuBar {
-			style := a.th.primary
+		for i := range menuBar {
+			style, label := a.th.primary, a.menuLabel(i)
+			if i == 0 { // The mode, as a label of its own colour.
+				style = a.pill(either(a.aiMode, "purple", "blue"))
+			}
 			if a.menu != nil && a.menu.group == i {
 				style = a.pill("accent")
 			}
 			start := x
-			x = a.put(x, 0, w, a.groupName(group), style)
+			x = a.put(x, 0, w, label, style)
 			at := i
 			a.hits = append(a.hits, hit{area: rect{start, 0, x - start, 1}, click: func(int, int, tcell.ModMask) {
 				if a.menu != nil && a.menu.group == at {
@@ -357,10 +377,11 @@ func (a *app) drawMenuBar(w int) {
 				}
 				a.openMenuBar(at)
 			}})
-			x++
+			x += menuGap(w)
 		}
 	}
-	// The buttons at the far end stay, whatever else has to give way.
+	// On the right, where we are: the project, the folder and its branch, then the buttons, which
+	// stay whatever else has to give way.
 	right := w
 	button := func(label string, style tcell.Style, action string) {
 		right -= runewidth.StringWidth(label)
@@ -372,17 +393,28 @@ func (a *app) drawMenuBar(w int) {
 	}
 	button("? ", a.th.icon["green"], "app.shortcuts")
 	button("⚙ ", a.th.icon["cyan"], "app.settings")
-	maxX := max(0, right)
-	x = a.put(x+1, 0, maxX, "✻ ", a.th.icon["orange"])
+	right -= 2
+	if right > x {
+		a.put(right, 0, right+1, "│", a.th.muted)
+	}
+	name, dir := a.projects[a.project].Name, filepath.Base(a.dirPath())
+	branch := a.branchLabel()
+	width := runewidth.StringWidth("✻ "+name+" › "+dir) + 1
+	if branch != "" {
+		width += runewidth.StringWidth(branch) + 3
+	}
+	maxX := max(0, right-1)
+	x = max(x+1, maxX-width)
+	x = a.put(x, 0, maxX, "✻ ", a.th.icon["orange"])
 	start := x
-	x = a.put(x, 0, maxX, a.projects[a.project].Name, a.th.accent)
+	x = a.put(x, 0, maxX, name, a.th.accent)
 	a.hits = append(a.hits, hit{area: rect{start, 0, x - start, 1}, click: func(int, int, tcell.ModMask) { a.openProjectHub(projectItems) }})
 	x = a.put(x, 0, maxX, " › ", a.th.muted)
 	start = x
-	x = a.put(x, 0, maxX, filepath.Base(a.dirPath()), a.th.primary)
+	x = a.put(x, 0, maxX, dir, a.th.primary)
 	a.hits = append(a.hits, hit{area: rect{start, 0, x - start, 1}, click: func(int, int, tcell.ModMask) { a.openDirHub(folderItems) }})
-	if branch := a.branchLabel(); branch != "" {
-		a.put(max(x+2, maxX-runewidth.StringWidth(branch)-1), 0, maxX, branch, a.th.icon["purple"])
+	if branch != "" {
+		a.put(x+3, 0, maxX, branch, a.th.icon["purple"])
 	}
 }
 
@@ -456,9 +488,6 @@ func (a *app) drawMenu(w, h int) {
 // The windows that open from the bar.
 
 const hubHint = "↑↓ move   1-9 pick   Enter choose   Del remove   Esc close"
-
-// barHint is the same for the windows that sit in the menu bar, where Left and Right go on along it.
-const barHint = "↑↓ move   ←→ menus   Enter choose   Del remove   Esc close"
 
 // itemRows shows menu items in a window. Separators have no place in a list under a header.
 func (a *app) itemRows(items []menuItem) []modalRow {
@@ -536,8 +565,8 @@ func (a *app) openDirHub(items []menuItem) {
 }
 
 // openTerminalHub lists the terminals and AI sessions running here, each with its way out.
-func (a *app) openTerminalHub(items []menuItem) {
-	a.openModal(&modal{title: "❯ Terminals and AI sessions", hint: barHint, width: 72, compact: true, build: func() []modalRow {
+func (a *app) openTerminalHub() {
+	a.openModal(&modal{title: "❯ Terminals and AI sessions", hint: "↑↓ move   Enter go to it   Del close it   Esc close", width: 72, compact: true, build: func() []modalRow {
 		st := a.dir()
 		rows := []modalRow{{label: "Running here", header: true}}
 		for _, p := range st.panes() {
@@ -563,21 +592,22 @@ func (a *app) openTerminalHub(items []menuItem) {
 		if len(rows) == 1 {
 			rows = append(rows, modalRow{label: "Nothing yet"})
 		}
-		return append(append(rows, modalRow{label: "Actions", header: true}), a.itemRows(items)...)
+		return rows
 	}})
 }
 
-func (a *app) openHelpHub(items []menuItem) {
-	a.openModal(&modal{title: "? Help", hint: "↑↓ move   ←→ menus   Enter choose   Esc close", width: 72, compact: true, build: func() []modalRow {
-		rows := append([]modalRow{{label: "Get help", header: true}}, a.itemRows(items)...)
-		return append(rows,
-			modalRow{label: "Good to know", header: true},
-			modalRow{label: "Drag selects text. Double click takes a word, triple a line."},
-			modalRow{label: "In a terminal, dragging copies what you select."},
-			modalRow{label: "Close a tab: its ×, the middle button, or " + a.keyFor("tab.close") + "."},
-			modalRow{label: "Leave a terminal: click elsewhere, or Ctrl+Space, which goes back in too."},
-			modalRow{label: a.keyFor("project.switch") + " and " + a.keyFor("directory.switch") + " switch project and folder, even from a terminal."},
-			modalRow{label: "The right button opens a menu on tabs, files and code."})
+// openTips is Help's Tips: what's handy to know, and not in any menu.
+func (a *app) openTips() {
+	a.openModal(&modal{title: "? Tips", hint: "Esc close", width: 72, compact: true, build: func() []modalRow {
+		return []modalRow{
+			{label: "Good to know", header: true},
+			{label: "Drag selects text. Double click takes a word, triple a line."},
+			{label: "In a terminal, dragging copies what you select."},
+			{label: "Close a tab: its ×, the middle button, or " + a.keyFor("tab.close") + "."},
+			{label: "Leave a terminal: click elsewhere, or Ctrl+Space, which goes back in too."},
+			{label: a.keyFor("project.switch") + " and " + a.keyFor("directory.switch") + " switch project and folder, even from a terminal."},
+			{label: "The right button opens a menu on tabs, files and code."},
+		}
 	}})
 }
 

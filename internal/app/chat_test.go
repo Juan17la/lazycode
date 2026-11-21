@@ -76,6 +76,12 @@ func runFakeClaude() {
 			say(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"make test"}}}`)
 		case m.Type == "user" && m.Message.Content == "slow":
 			say(`{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"thinking hard"}}}`)
+		case m.Type == "user" && strings.HasPrefix(m.Message.Content, "You are implementation agent"): // Asks first, as a real one does.
+			say(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"go build"}}]}}`)
+			say(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"go build"}}}`)
+		case m.Type == "user" && strings.HasPrefix(m.Message.Content, "You are test agent"):
+			say(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"all checks ran\nVERDICT: PASS"}]}}`)
+			say(`{"type":"result","subtype":"success"}`)
 		case m.Type == "user":
 			out.Encode(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "echo: " + m.Message.Content}},
 				"usage": map[string]int{"input_tokens": 50000}}}) //nolint:errcheck // Stdout.
@@ -92,12 +98,12 @@ func TestNativeChat(t *testing.T) {
 	u.wait("Start a session")
 	u.press("Claude Code")
 	u.key(tcell.KeyEnter)
-	u.wait("fake-model · default")
+	u.wait("fake-model  default")
 	u.wait("Ask, @ for a file")
 
 	u.sendLine("hello") // Into the composer, and the answer in the chat.
 	u.wait("echo: hello")
-	u.wait("25% of 200K context · $0.25")
+	u.wait("25% of 200K · $0.25")
 
 	u.sendLine("approve")
 	u.wait("Bash asks to run: make test")
@@ -106,7 +112,7 @@ func TestNativeChat(t *testing.T) {
 	u.wait("Allowed once")
 
 	u.key(tcell.KeyBacktab)
-	u.wait("fake-model · acceptEdits")
+	u.wait("⏵⏵ accept edits · Shift+Tab") // On the composer's edge too.
 
 	u.press("/re") // The tool's commands.
 	u.wait("/review")
@@ -241,4 +247,79 @@ func TestChatQuestions(t *testing.T) {
 	u.key(tcell.KeyEnter)
 	u.wait("got Blue and S, L")
 	u.wait("Answered: Blue; S, L")
+}
+
+func TestChatScrolledUpHoldsStill(t *testing.T) {
+	c := &chat{}
+	if first := c.place(100, 20); first != 80 {
+		t.Fatalf("following the end shows from %d", first)
+	}
+	if first := c.place(110, 20); first != 90 { // New text scrolls in.
+		t.Fatalf("following the end shows from %d", first)
+	}
+	c.scroll = 30 // Scrolled up, reading from line 60.
+	c.place(110, 20)
+	if first := c.place(150, 20); first != 60 {
+		t.Fatalf("40 new lines moved the view to %d", first)
+	}
+	c.scroll = 0
+	if first := c.place(150, 20); first != 130 {
+		t.Fatalf("back at the end, it shows from %d", first)
+	}
+}
+
+func TestChatShadesMessagesAndCode(t *testing.T) {
+	a := &app{th: themeFor("dark")}
+	c := &chat{items: []*chatItem{
+		{kind: ciUser, text: "make it faster"},
+		{kind: ciText, text: "Here:\n```go\nfunc f() {}\n```\nDone."},
+	}}
+	lines := a.chatLines(&sessionEntry{}, c, "claude", 60)
+	var mine, code int
+	for _, l := range lines {
+		if strings.Contains(l.text, "```") {
+			t.Errorf("a fence shows: %q", l.text)
+		}
+		switch l.fill {
+		case a.th.mine:
+			mine++
+		case a.th.code:
+			code++
+		}
+	}
+	if mine != 3 { // A line of room, the message, a line of room.
+		t.Errorf("%d lines on the user's shade", mine)
+	}
+	if code != 3 { // The language, the code, the bottom.
+		t.Errorf("%d lines on code's shade", code)
+	}
+	if a.th.mine == a.th.bg || a.th.code == a.th.bg || a.th.mine == a.th.code {
+		t.Error("the shades don't stand apart")
+	}
+}
+
+func TestThreadHeaderButtons(t *testing.T) {
+	u := withTool(t, "claude", nil)
+	u.screen.SetSize(170, 45)
+	u.alt('a')
+	u.clickOn("✚ New thread")
+	u.wait("Start a session")
+	u.press("Claude Code")
+	u.key(tcell.KeyEnter)
+	u.wait("fake-model")
+
+	u.clickOn("× Close") // Asleep, and off the screen, but still on the list.
+	u.wait("Closed ")
+	u.wait("No thread open. Pick one from the list")
+
+	u.clickOn("⛓ Pipeline")
+	u.wait("Setting up in")
+	u.alt('q') // Alt+Q closes what's open here, as its × does.
+	u.waitGone("Setting up in")
+
+	u.screen.SetSize(80, 25) // Narrow: the buttons shrink to their icons, and still work.
+	u.post(tcell.NewEventResize(80, 25))
+	u.waitGone("✚ New thread") // The sidebar's ⛓ Pipeline stays.
+	u.clickOn(" ⛓ ")
+	u.wait("◇ Plan")
 }

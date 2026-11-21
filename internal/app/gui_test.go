@@ -136,7 +136,7 @@ func TestNewProjectAndAddDirectoryForms(t *testing.T) {
 
 	u.post(tcell.NewEventKey(tcell.KeyRune, 'F', tcell.ModAlt))
 	u.wait("Add a folder")
-	u.clickOn("Type a path")
+	u.clickOn("Path…")
 	u.wait("Go to a folder")
 	for range 200 {
 		u.key(tcell.KeyBackspace2)
@@ -144,7 +144,7 @@ func TestNewProjectAndAddDirectoryForms(t *testing.T) {
 	u.press(other)
 	u.key(tcell.KeyEnter)
 	u.wait("Add this folder")
-	u.key(tcell.KeyEnter)
+	u.press("s")
 	u.wait("Added " + filepath.Base(other))
 }
 
@@ -162,21 +162,20 @@ func TestOpenAnyFolderFromOutsideAProject(t *testing.T) {
 	u.wait("Open Folder")
 	u.clickOn("Open Folder")
 	u.wait("Open this folder")
-	u.press("sub")
-	u.wait("▸ sub")
-	u.key(tcell.KeyEnter) // Enter goes in, and lands on the row that chooses it.
-	u.wait("▸ inner")
+	u.wait("└─ ▸ sub") // The tree starts open on the folder it's in.
+	u.key(tcell.KeyDown)
+	u.key(tcell.KeyRight) // Right opens a folder in place.
+	u.wait("└─ ▸ inner")
 	if strings.Contains(u.text(), ".secret") {
 		t.Fatal("hidden folders should stay out of the list until asked for")
 	}
-	u.clickOn("Hidden folders")
+	u.clickOn("Hidden")
 	u.wait(".secret")
-	u.key(tcell.KeyLeft) // Up, and back in again.
+	u.press("h")
 	u.waitGone(".secret")
-	u.press("sub")
-	u.key(tcell.KeyEnter)
-	u.wait("▸ inner")
-	u.key(tcell.KeyEnter)
+	u.key(tcell.KeyLeft) // Left closes it again, and S chooses the folder selected.
+	u.waitGone("inner")
+	u.press("s")
 	u.waitGone("Open this folder")
 	u.wait("› sub")
 	u.post(tcell.NewEventKey(tcell.KeyRune, 'd', tcell.ModAlt))
@@ -314,12 +313,12 @@ func TestTreeMenuRenamesAndDeletes(t *testing.T) {
 	u.release(x, y)
 	mx, my = u.find("Delete")
 	u.click(mx, my)
-	u.waitGone("a.txtx") // No question.
+	u.wait("Deleted a.txtx") // No question, and the message stays to read.
 	if _, err := os.Stat(filepath.Join(u.dir, "a.txtx")); err == nil {
 		t.Error("still there")
 	}
 	u.key(tcell.KeyCtrlZ)
-	u.wait("a.txtx")
+	u.wait("Brought back a.txtx")
 	if _, err := os.Stat(filepath.Join(u.dir, "a.txtx")); err != nil {
 		t.Error(err)
 	}
@@ -429,7 +428,7 @@ func TestBarHasTheModeAndEightMenus(t *testing.T) {
 func TestHubsOpenFromTheBar(t *testing.T) {
 	u := start(t, map[string]string{"a.txt": "one\n"})
 	u.wait("a.txt")
-	for name, inside := range map[string]string{"Terminal": "Running here", "Help": "Good to know"} {
+	for name, inside := range map[string]string{"Terminal": "Running Here…", "Help": "Tips…"} {
 		x, y := u.find(name)
 		u.click(x, y)
 		u.wait(inside)
@@ -486,6 +485,7 @@ func TestTerminalHubClosesARow(t *testing.T) {
 	u.key(tcell.KeyCtrlBackslash)
 	x, y := u.find("Term")
 	u.click(x, y)
+	u.clickOn("Running Here…")
 	u.wait("Running here")
 	x, y = u.find("terminal × ")
 	u.click(x+len("terminal "), y)
@@ -520,7 +520,7 @@ func TestHintsAreDroppedWhole(t *testing.T) {
 }
 
 func TestAFormSurvivesAStrayClick(t *testing.T) {
-	u := launch(t, t.TempDir())
+	u := start(t, nil) // start, not launch: launch alone would write the real settings.
 	u.run("project new")
 	u.wait("New project")
 	u.click(0, 12)
@@ -528,4 +528,43 @@ func TestAFormSurvivesAStrayClick(t *testing.T) {
 	u.wait("New project")
 	u.key(tcell.KeyEsc)
 	u.waitGone("New project")
+}
+
+// Clicking a file opens it, so the file being deleted or renamed is usually open in a tab.
+func TestDeleteAndRenameWorkOnOpenFiles(t *testing.T) {
+	u := start(t, map[string]string{"a.txt": "one\n", "b.txt": "two\n"})
+	u.open("a.txt")
+	u.key(tcell.KeyCtrlBackslash) // Back to the tree, still on a.txt.
+	u.key(tcell.KeyDelete)
+	u.wait("Ctrl+Z brings it back")
+	if _, err := os.Stat(filepath.Join(u.dir, "a.txt")); err == nil {
+		t.Fatal("a.txt is still there")
+	}
+	u.waitGone(" a.txt ") // Its tab went with it.
+
+	u.open("b.txt")
+	u.press("changed ")
+	u.key(tcell.KeyCtrlBackslash)
+	u.key(tcell.KeyDelete)
+	u.wait("unsaved changes")
+	u.press("c") // Cancel keeps the file and the edit.
+	u.waitGone("unsaved changes")
+	if _, err := os.Stat(filepath.Join(u.dir, "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	u.key(tcell.KeyTab) // Into the file, and save it: with nothing to lose, a rename just happens.
+	u.key(tcell.KeyCtrlS)
+	u.wait("Saved")
+	u.key(tcell.KeyCtrlBackslash)
+	u.key(tcell.KeyF2)
+	u.wait("Rename b.txt")
+	for range len("b.txt") {
+		u.key(tcell.KeyBackspace2)
+	}
+	u.press("c.txt")
+	u.key(tcell.KeyEnter)
+	u.wait(" c.txt ") // Open again, under its new name.
+	if got, err := os.ReadFile(filepath.Join(u.dir, "c.txt")); err != nil || string(got) != "changed two\n" {
+		t.Fatalf("c.txt holds %q, %v", got, err)
+	}
 }

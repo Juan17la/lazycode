@@ -46,6 +46,7 @@ type dirState struct {
 type app struct {
 	trashDir string        // Made by the first delete.
 	trashed  []trashedFile // Newest last.
+	pipe     *pipeline     // The pipeline Orchestrator shows when no thread is open.
 	screen   tcell.Screen
 	redraw   chan struct{}
 	projects []project.Project
@@ -93,6 +94,7 @@ type app struct {
 
 	tabFocused     bool
 	aiMode         bool // Orchestrator (D-47): the whole window is for AI, in place of Code.
+	picking        bool // Started from the app icon, and no folder chosen yet: only the start window shows.
 	codeTabFocused bool // Whether a tab had the keys in Code, for coming back to it.
 	chord          bool // Ctrl+K was pressed, and the next key finishes it.
 	escaped        bool // Esc was pressed in a file, so : opens the command bar next.
@@ -147,14 +149,15 @@ func newApp(screen tcell.Screen, projects []project.Project, dir, startup string
 	a.playSaved = run.NewSaved(a.settingsPath("directories.toml"))
 	a.sessions.send = func(title, body string) { go notify.Send(title, body) } //nolint:errcheck // The green detail still shows.
 	a.sessions.cpuOf = session.TreeCPU
-	a.sessions.folded = map[string]bool{historyKey: true} // History starts folded.
+	a.sessions.folded = map[string]bool{historyKey: true, periodKey(3): true, periodKey(4): true} // History starts folded, and its older periods.
 	return a
 }
 
 // Run shows the UI until the user quits, with dir as the starting folder. startup
 // is shown first if it's set, such as a config error.
-func Run(screen tcell.Screen, projects []project.Project, dir, startup, version string) error {
-	return runApp(screen, projects, dir, startup, func(a *app) { a.upd.version = version })
+// pick starts on the start window instead, which waits for a folder to be chosen: the app icon's way in.
+func Run(screen tcell.Screen, projects []project.Project, dir, startup, version string, pick bool) error {
+	return runApp(screen, projects, dir, startup, func(a *app) { a.upd.version, a.picking = version, pick })
 }
 
 // runApp is Run, with a chance to change the app before it starts. Tests use it to fake the updater.
@@ -193,6 +196,9 @@ func runApp(screen tcell.Screen, projects []project.Project, dir, startup string
 	defer a.recovery.Wait() // Lets waiting recovery files finish when stopped by a signal.
 	a.offerRecovery()
 	a.firstQuestions()
+	if a.picking {
+		a.openStart()
+	}
 
 	// SIGHUP arrives when the terminal window is closed.
 	stop := make(chan os.Signal, 1)
@@ -286,7 +292,7 @@ func (a *app) post(f func()) {
 // leaveFinishedTab gives the keys back when a focused terminal tab's command ends.
 // Otherwise they'd keep going to a tool that's gone, and : would seem to do nothing.
 func (a *app) leaveFinishedTab() {
-	if !a.tabFocused || a.curChat() != nil { // A chat has no tab, and keeps the keys.
+	if !a.tabFocused || a.curChat() != nil || a.pipeOn() { // A chat has no tab, and keeps the keys.
 		return
 	}
 	it := a.tab()
@@ -463,7 +469,7 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 		return
 	}
 	toggle := keymap.Name(ev) == keymap.Toggle
-	if toggle && !a.tabFocused && (a.agentTab() != nil || a.curChat() != nil) && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil {
+	if toggle && !a.tabFocused && (a.agentTab() != nil || a.curChat() != nil || a.pipeOn()) && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil {
 		a.enterTab() // Ctrl+Space again goes back in: it works from one hand, both ways.
 		return
 	}
@@ -494,6 +500,10 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 	}
 	if a.drawerFocused() {
 		a.drawerKey(ev)
+		return
+	}
+	if a.tabFocused && a.pipeOn() {
+		a.pipeKey(ev)
 		return
 	}
 	if a.tabFocused && a.curChat() != nil {

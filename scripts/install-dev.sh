@@ -8,6 +8,11 @@ target="$HOME/.local/bin/lazycode"
 mkdir -p "$(dirname "$target")"
 go build -o "$target" ./cmd/lazycode
 echo "Installed $("$target" --version) to $target"
+if icon=$(sh packaging/install-icon.sh "$target" 2>&1); then
+	echo "App icon: $icon"
+else
+	echo "Warning: couldn't create the app icon: $icon" >&2
+fi
 
 found=$(command -v lazycode || true)
 if [ "$found" != "$target" ]; then

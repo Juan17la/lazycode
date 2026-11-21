@@ -40,10 +40,10 @@ func (a *app) deleteSelected() {
 }
 
 func (a *app) deleteToTrash(path string) {
-	if a.openInside(path) {
-		a.message = "Close the tabs in " + filepath.Base(path) + " first."
-		return
-	}
+	a.closeTabsInside(path, "Delete", func(bool) { a.moveToTrash(path) })
+}
+
+func (a *app) moveToTrash(path string) {
 	if a.trashDir == "" {
 		root, err := trashRoot()
 		if err == nil {

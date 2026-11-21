@@ -74,7 +74,7 @@ func launchStyled(t *testing.T, files map[string]string) (*ui, *styledScreen) {
 	screen := &styledScreen{recordingScreen: rec}
 	u := &ui{t: t, screen: rec, dir: first.dir, exited: make(chan error, 1)}
 	projects := []project.Project{{Name: "test", Dirs: []string{u.dir}}}
-	go func() { u.exited <- Run(screen, projects, u.dir, "", "dev") }()
+	go func() { u.exited <- Run(screen, projects, u.dir, "", "dev", false) }()
 	u.wait("Files")
 	t.Cleanup(func() {
 		select {

@@ -42,8 +42,30 @@ func (a *app) loadHistory(again bool) {
 	}()
 }
 
-// historyRows is the History heading and, unfolded, the past sessions that aren't threads yet.
-func (a *app) historyRows() []aiRow {
+// periods are History's groups, newest first. The later ones start folded, so the list stays short.
+var periods = []string{"Today", "Yesterday", "This week", "This month", "Earlier"}
+
+// period is which of periods a time falls in.
+func period(t, now time.Time) int {
+	y, m, d := now.Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	switch {
+	case !t.Before(today):
+		return 0
+	case !t.Before(today.AddDate(0, 0, -1)):
+		return 1
+	case !t.Before(today.AddDate(0, 0, -6)):
+		return 2
+	case !t.Before(today.AddDate(0, 0, -30)):
+		return 3
+	}
+	return 4
+}
+
+func periodKey(i int) string { return historyKey + periods[i] }
+
+// pastRows are the past sessions that aren't threads yet, newest first.
+func (a *app) pastRows() []aiRow {
 	s := &a.sessions
 	known := map[string]bool{}
 	for _, e := range s.entries {
@@ -52,9 +74,17 @@ func (a *app) historyRows() []aiRow {
 	var list []aiRow
 	for i := range s.history {
 		if p := &s.history[i]; !known[p.Harness+" "+p.ID] {
-			list = append(list, aiRow{label: p.Title, depth: 1, past: p})
+			list = append(list, aiRow{label: p.Title, depth: 2, past: p})
 		}
 	}
+	slices.SortStableFunc(list, func(l, r aiRow) int { return r.past.Updated.Compare(l.past.Updated) })
+	return list
+}
+
+// historyRows is the History heading and, unfolded, the past sessions, under a heading per period.
+func (a *app) historyRows() []aiRow {
+	s := &a.sessions
+	list := a.pastRows()
 	if len(list) == 0 {
 		return nil // Not read yet, or nothing new in it.
 	}
@@ -62,7 +92,20 @@ func (a *app) historyRows() []aiRow {
 	if s.folded[historyKey] {
 		return rows
 	}
-	return append(rows, list...)
+	now := time.Now()
+	for i := 0; i < len(list); {
+		at := period(list[i].past.Updated, now)
+		end := i
+		for end < len(list) && period(list[end].past.Updated, now) == at {
+			end++
+		}
+		rows = append(rows, aiRow{key: periodKey(at), label: fmt.Sprintf("%s  %d", periods[at], end-i), depth: 1})
+		if !s.folded[periodKey(at)] {
+			rows = append(rows, list[i:end]...)
+		}
+		i = end
+	}
+	return rows
 }
 
 // showPast reads a past session into the main area.
@@ -73,7 +116,7 @@ func (a *app) showPast(p *session.Past) {
 		return
 	}
 	s := &a.sessions
-	s.past, s.turns, s.scroll, s.cur = p, turns, 0, nil
+	s.past, s.pastChat, s.scroll, s.cur = p, &chat{items: itemsOf(turns)}, 0, nil
 	a.tabFocused = false
 }
 
@@ -168,7 +211,7 @@ func (a *app) searchThreads() {
 			sw.labels = append(sw.labels, e.marker()+" "+e.Name+"  · "+e.Harness+" · "+e.Dir)
 		}
 	}
-	for _, row := range a.historyRowsUnfolded() {
+	for _, row := range a.pastRows() {
 		all = append(all, found{p: row.past})
 		sw.labels = append(sw.labels, "◷ "+row.past.Title+"  · "+row.past.Harness+" · "+row.past.Dir)
 	}
@@ -182,18 +225,12 @@ func (a *app) searchThreads() {
 			a.openEntry(f.e)
 		} else {
 			a.fold(historyKey, false)
+			a.fold(periodKey(period(f.p.Updated, time.Now())), false)
 			a.selectPast(f.p)
 			a.showPast(f.p)
 		}
 	}
 	a.switcher = sw
-}
-
-func (a *app) historyRowsUnfolded() []aiRow {
-	folded := a.sessions.folded[historyKey]
-	a.fold(historyKey, false)
-	defer a.fold(historyKey, folded)
-	return slices.DeleteFunc(a.historyRows(), func(r aiRow) bool { return r.past == nil })
 }
 
 func (a *app) selectPast(p *session.Past) {
@@ -202,52 +239,42 @@ func (a *app) selectPast(p *session.Past) {
 	}
 }
 
-// drawPast draws a past session's chat, which is read only.
+// drawPast draws a past session's chat, which is read only, from its start.
 func (a *app) drawPast(content rect) {
 	s := &a.sessions
+	content = readable(content)
 	maxX := content.x + content.w
-	width := max(10, content.w-10)
-	var lines []struct {
-		who  string
-		text string
-	}
-	for _, t := range s.turns {
-		who := map[string]string{"user": "you", "assistant": strings.ToLower(strings.Fields(s.past.Harness)[0]), "tool": "▸"}[t.Role]
-		if t.Role == "tool" {
-			lines = append(lines, struct{ who, text string }{who, "Used " + t.Text})
-			continue
-		}
-		for i, para := range strings.Split(t.Text, "\n") {
-			for j, line := range wrapText(para, width) {
-				w := ""
-				if i == 0 && j == 0 {
-					w = who
-				}
-				lines = append(lines, struct{ who, text string }{w, line})
-			}
-		}
-		lines = append(lines, struct{ who, text string }{})
-	}
+	lines := a.chatLines(nil, s.pastChat, strings.ToLower(strings.Fields(s.past.Harness)[0]), max(10, content.w-chatGutter-3))
 	rows := max(1, content.h-2)
 	s.scroll = max(0, min(s.scroll, len(lines)-rows))
-	hint := "Enter in the sidebar resumes it · f forks it · p pins it · Del archives it"
-	a.put(content.x+1, content.y, maxX, hint, a.th.muted)
-	for i := 0; i < rows && s.scroll+i < len(lines); i++ {
-		l := lines[s.scroll+i]
-		y := content.y + 2 + i
-		style := a.th.accent
-		if l.who == "you" {
-			style = a.th.success
-		}
-		a.put(content.x+1, y, content.x+9, l.who, style)
-		a.put(content.x+9, y, maxX, l.text, pick(l.who == "▸", a.th.muted, a.th.primary))
-	}
+	a.drawChatLines(lines, rect{content.x, content.y, content.w, rows}, s.scroll)
 	a.hits = append(a.hits, hit{area: content, click: func(int, int, tcell.ModMask) {}, wheel: func(delta int) { s.scroll += 3 * delta }})
+	// What can be done with it, under a rule, where a thread has its composer.
+	a.fillLine(rect{content.x, content.y + content.h - 2, content.w, 1}, a.th.border)
+	x := a.put(content.x+1, content.y+content.h-1, maxX, " ◷ Read only ", a.pill("muted"))
+	a.put(x+1, content.y+content.h-1, maxX, "Enter in the sidebar resumes it · f forks it · p pins it · Del archives it", a.th.muted)
 }
 
 // pastTitle is the main area's title for a past session.
 func pastTitle(p *session.Past) string {
 	return "◷ " + p.Title + "  · " + p.Harness + " · " + filepath.Base(p.Dir) + " · " + p.Updated.Format("2006-01-02")
+}
+
+// when is a time, short enough for a sidebar row: the time today, the day this week, else the date.
+func when(t, now time.Time) string {
+	y1, m1, d1 := t.Date()
+	y2, m2, d2 := now.Date()
+	switch {
+	case t.IsZero():
+		return ""
+	case y1 == y2 && m1 == m2 && d1 == d2:
+		return t.Format("15:04")
+	case now.Sub(t) < 6*24*time.Hour:
+		return t.Format("Mon")
+	case y1 == y2:
+		return t.Format("Jan 2")
+	}
+	return t.Format("Jan 2006")
 }
 
 func pick[T any](cond bool, yes, no T) T {

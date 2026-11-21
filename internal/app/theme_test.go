@@ -82,7 +82,7 @@ func TestBackgroundIsPaintedByRegion(t *testing.T) {
 }
 
 func TestModalSpacesItsOptions(t *testing.T) {
-	u := launch(t, t.TempDir())
+	u := start(t, nil) // start, not launch: launch alone would write the real settings.
 	u.run("appearance")
 	u.wait("Text style")
 	_, icons := u.find("Icons")
@@ -170,5 +170,31 @@ func TestBadgesCoverFoldersAndUntrackedContents(t *testing.T) {
 	var none *gitBadges
 	if none.of("x", false) != 0 {
 		t.Error("no status must mean no badge")
+	}
+}
+
+func TestChatShadesKeepTextReadable(t *testing.T) {
+	lum := func(c tcell.Color) float64 {
+		r, g, b := c.RGB()
+		ch := func(v int32) float64 {
+			s := float64(v) / 255
+			if s <= 0.03928 {
+				return s / 12.92
+			}
+			return math.Pow((s+0.055)/1.055, 2.4)
+		}
+		return 0.2126*ch(r) + 0.7152*ch(g) + 0.0722*ch(b)
+	}
+	ratio := func(x, y tcell.Color) float64 {
+		a, b := lum(x)+0.05, lum(y)+0.05
+		return math.Max(a, b) / math.Min(a, b)
+	}
+	for name := range palettes {
+		th := themeFor(name)
+		for shade, bg := range map[string]tcell.Color{"mine": th.mine, "code": th.code} {
+			if r := ratio(th.fg, bg); r < 4.5 {
+				t.Errorf("%s: text on %s is %.1f:1", name, shade, r)
+			}
+		}
 	}
 }
