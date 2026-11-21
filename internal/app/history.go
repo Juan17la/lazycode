@@ -42,8 +42,30 @@ func (a *app) loadHistory(again bool) {
 	}()
 }
 
-// historyRows is the History heading and, unfolded, the past sessions that aren't threads yet.
-func (a *app) historyRows() []aiRow {
+// periods are History's groups, newest first. The later ones start folded, so the list stays short.
+var periods = []string{"Today", "Yesterday", "This week", "This month", "Earlier"}
+
+// period is which of periods a time falls in.
+func period(t, now time.Time) int {
+	y, m, d := now.Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	switch {
+	case !t.Before(today):
+		return 0
+	case !t.Before(today.AddDate(0, 0, -1)):
+		return 1
+	case !t.Before(today.AddDate(0, 0, -6)):
+		return 2
+	case !t.Before(today.AddDate(0, 0, -30)):
+		return 3
+	}
+	return 4
+}
+
+func periodKey(i int) string { return historyKey + periods[i] }
+
+// pastRows are the past sessions that aren't threads yet, newest first.
+func (a *app) pastRows() []aiRow {
 	s := &a.sessions
 	known := map[string]bool{}
 	for _, e := range s.entries {
@@ -52,9 +74,17 @@ func (a *app) historyRows() []aiRow {
 	var list []aiRow
 	for i := range s.history {
 		if p := &s.history[i]; !known[p.Harness+" "+p.ID] {
-			list = append(list, aiRow{label: p.Title, depth: 1, past: p})
+			list = append(list, aiRow{label: p.Title, depth: 2, past: p})
 		}
 	}
+	slices.SortStableFunc(list, func(l, r aiRow) int { return r.past.Updated.Compare(l.past.Updated) })
+	return list
+}
+
+// historyRows is the History heading and, unfolded, the past sessions, under a heading per period.
+func (a *app) historyRows() []aiRow {
+	s := &a.sessions
+	list := a.pastRows()
 	if len(list) == 0 {
 		return nil // Not read yet, or nothing new in it.
 	}
@@ -62,7 +92,20 @@ func (a *app) historyRows() []aiRow {
 	if s.folded[historyKey] {
 		return rows
 	}
-	return append(rows, list...)
+	now := time.Now()
+	for i := 0; i < len(list); {
+		at := period(list[i].past.Updated, now)
+		end := i
+		for end < len(list) && period(list[end].past.Updated, now) == at {
+			end++
+		}
+		rows = append(rows, aiRow{key: periodKey(at), label: fmt.Sprintf("%s  %d", periods[at], end-i), depth: 1})
+		if !s.folded[periodKey(at)] {
+			rows = append(rows, list[i:end]...)
+		}
+		i = end
+	}
+	return rows
 }
 
 // showPast reads a past session into the main area.
@@ -168,7 +211,7 @@ func (a *app) searchThreads() {
 			sw.labels = append(sw.labels, e.marker()+" "+e.Name+"  · "+e.Harness+" · "+e.Dir)
 		}
 	}
-	for _, row := range a.historyRowsUnfolded() {
+	for _, row := range a.pastRows() {
 		all = append(all, found{p: row.past})
 		sw.labels = append(sw.labels, "◷ "+row.past.Title+"  · "+row.past.Harness+" · "+row.past.Dir)
 	}
@@ -182,18 +225,12 @@ func (a *app) searchThreads() {
 			a.openEntry(f.e)
 		} else {
 			a.fold(historyKey, false)
+			a.fold(periodKey(period(f.p.Updated, time.Now())), false)
 			a.selectPast(f.p)
 			a.showPast(f.p)
 		}
 	}
 	a.switcher = sw
-}
-
-func (a *app) historyRowsUnfolded() []aiRow {
-	folded := a.sessions.folded[historyKey]
-	a.fold(historyKey, false)
-	defer a.fold(historyKey, folded)
-	return slices.DeleteFunc(a.historyRows(), func(r aiRow) bool { return r.past == nil })
 }
 
 func (a *app) selectPast(p *session.Past) {
@@ -205,6 +242,7 @@ func (a *app) selectPast(p *session.Past) {
 // drawPast draws a past session's chat, which is read only, from its start.
 func (a *app) drawPast(content rect) {
 	s := &a.sessions
+	content = readable(content)
 	maxX := content.x + content.w
 	lines := a.chatLines(nil, s.pastChat, strings.ToLower(strings.Fields(s.past.Harness)[0]), max(10, content.w-chatGutter-3))
 	rows := max(1, content.h-2)

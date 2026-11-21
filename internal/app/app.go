@@ -46,6 +46,7 @@ type dirState struct {
 type app struct {
 	trashDir string        // Made by the first delete.
 	trashed  []trashedFile // Newest last.
+	pipe     *pipeline     // The pipeline Orchestrator shows when no thread is open.
 	screen   tcell.Screen
 	redraw   chan struct{}
 	projects []project.Project
@@ -148,7 +149,7 @@ func newApp(screen tcell.Screen, projects []project.Project, dir, startup string
 	a.playSaved = run.NewSaved(a.settingsPath("directories.toml"))
 	a.sessions.send = func(title, body string) { go notify.Send(title, body) } //nolint:errcheck // The green detail still shows.
 	a.sessions.cpuOf = session.TreeCPU
-	a.sessions.folded = map[string]bool{historyKey: true} // History starts folded.
+	a.sessions.folded = map[string]bool{historyKey: true, periodKey(3): true, periodKey(4): true} // History starts folded, and its older periods.
 	return a
 }
 
@@ -291,7 +292,7 @@ func (a *app) post(f func()) {
 // leaveFinishedTab gives the keys back when a focused terminal tab's command ends.
 // Otherwise they'd keep going to a tool that's gone, and : would seem to do nothing.
 func (a *app) leaveFinishedTab() {
-	if !a.tabFocused || a.curChat() != nil { // A chat has no tab, and keeps the keys.
+	if !a.tabFocused || a.curChat() != nil || a.pipeOn() { // A chat has no tab, and keeps the keys.
 		return
 	}
 	it := a.tab()
@@ -468,7 +469,7 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 		return
 	}
 	toggle := keymap.Name(ev) == keymap.Toggle
-	if toggle && !a.tabFocused && (a.agentTab() != nil || a.curChat() != nil) && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil {
+	if toggle && !a.tabFocused && (a.agentTab() != nil || a.curChat() != nil || a.pipeOn()) && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil {
 		a.enterTab() // Ctrl+Space again goes back in: it works from one hand, both ways.
 		return
 	}
@@ -499,6 +500,10 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 	}
 	if a.drawerFocused() {
 		a.drawerKey(ev)
+		return
+	}
+	if a.tabFocused && a.pipeOn() {
+		a.pipeKey(ev)
 		return
 	}
 	if a.tabFocused && a.curChat() != nil {

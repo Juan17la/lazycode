@@ -4,12 +4,25 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Fixed
+
+- A message set by a click, such as "Deleted a.txt. Ctrl+Z brings it back.", stays on the status line. The button's release used to wipe it at once.
+- In Orchestrator's chat, scrolling up holds still while new text arrives, Page Up and Down move a screen at a time, and a ↓ pill says how much is below and jumps back to it.
+- A pipeline no longer stalls without a word when an agent asks to run a command: its box said "needs you" while the text under the flow said "Working…". The request now shows there, y, a or n answers it from the pipeline, and the pipeline's header and the sidebar say which agent is waiting.
+- Orchestrator's header buttons stay in sight when a thread's name or folder is long. They used to be pushed off, leaving no way back to the pipeline from an agent's thread but the ◆ menu.
+- Deleting or renaming a file that's open in a tab now works: the tab closes first (a renamed file reopens under its new name), and unsaved changes are asked about. Before, it only said to close the tabs, and clicking a file opens it, so it nearly always refused.
+
 ### Added
 
+- Orchestrator's sidebar has New, Pipeline and Close under its title, and while there's a pipeline, a line with what it's doing (or which agent needs you) that opens it.
+- A pipeline's decisions (approve the plan, correct failed tests, approve the work) show over the agent's text in the pipeline, not only in the status line.
+- Orchestrator's header has buttons to start a new thread, open the pipeline, and close what's open (the pipeline asks first if it's running). Narrow windows show them as icons. The ◆ menu has New Thread and Close Thread too, and Alt+Q closes a thread or the pipeline as it closes a tab in Code.
+- Orchestrator's chat shows your messages on a tinted shade with room around them, and code and command output on a block of their own, with the language named instead of the raw fence.
 - **Orchestrator** (Alt+A, or ◆ at the left of the menu bar): the whole window switches between Code, the editor with no AI in it, and Orchestrator, for AI threads. Each mode keeps where you were.
-- **History**: the past sessions of Claude Code, Codex and OpenCode, from every project. Read one, resume it, fork it (F), pin it (P), rename it (F2), archive it (Delete) or search everything (/). The tools' own files are never written.
-- **Native chat** for Claude Code threads: highlighted answers, folded tool calls, approvals and Claude's questions in the chat, a composer with @ files, / commands, history and a queue, Esc twice to interrupt, model, effort and permission mode, and the context and cost. Open in Terminal shows the same chat in the tool's own screen.
+- **History**: the past sessions of Claude Code, Codex and OpenCode, from every project. Read one, resume it, fork it (F), pin it (P), rename it (F2), archive it (Delete) or search everything (/). The tools' own files are never written. It's grouped by Today, Yesterday, This week, This month and Earlier, the last two folded, and shows each session's folder when the sidebar is wide enough.
+- **Native chat** for Claude Code threads: highlighted answers, folded tool calls, approvals and Claude's questions in the chat, a composer with @ files, / commands, history and a queue, Esc twice to interrupt, model, effort and permission mode (a coloured badge on the composer's edge when edits aren't asked for, like plan mode or accept edits), and the context and cost. The chat sits in a column with margins, no wider than 110 columns. Open in Terminal shows the same chat in the tool's own screen.
 - **Changes and review**: the files a chat's edits changed and the agent's todo list in the sidebar, each file's diff in the main area by turn, comments on a diff line sent to the agent, and Undo Turn.
+- **Pipelines** (◆ › Pipeline): one prompt goes through Claude Code agents drawn as a flow: Plan, then columns of agents, then Report. Add Implement, Test or Document columns, give a column as many agents as you need (up to 5) and its constraints, and give each agent its own model, effort and task, so three implementers can work at different efforts on different parts, or testers on different checks. You approve or re-roll the plan (with a note if you like), failed tests ask whether to send their reports back to Implement or stop, and the finished work is approved or re-rolled before the report. Every agent is a thread of its own: Enter on its box opens it.
 - **Parallel agents**: threads in their own worktree and branch (W), commit, merge back and open a pull request from the ◆ menu, and a terminal per thread in a drawer (Alt+T).
 
 - **Start window**: LazyCode's app icon (search for it in your system's apps) opens the default terminal on a window that waits for you to choose a folder: one of your projects', or any other with Open a folder…. `lazycode --pick` does the same from a terminal. The development install script now creates the icon too.
