@@ -70,6 +70,20 @@ func (e *Editor) ApplyEdits(edits []Edit) error {
 	return nil
 }
 
+// SelectRanges gives each [start, end] range a cursor that selects it, the first being the main
+// one, as a snippet placeholder written in several places does.
+func (e *Editor) SelectRanges(ranges [][2]int) {
+	if len(ranges) == 0 {
+		return
+	}
+	e.cursors, e.primary = nil, 0
+	for _, r := range ranges {
+		e.cursors = append(e.cursors, cursor{pos: e.clamp(r[1]), anchor: e.clamp(r[0]), goal: -1})
+	}
+	e.last = editOther
+	e.tidy()
+}
+
 // SelectRange selects length bytes from start, as a search result does.
 func (e *Editor) SelectRange(start, length int) {
 	start = e.clamp(start)

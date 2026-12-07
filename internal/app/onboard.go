@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 
@@ -30,8 +29,9 @@ type onboarding struct {
 
 type toolChoice struct {
 	lsp.Language
-	status string // "installed", "missing", or "needs" and the tool it can't install without.
-	picked bool
+	status  string // "installed", "missing", or "needs" and the tools it can't install without.
+	command string // What installs it here.
+	picked  bool
 }
 
 // The rows that keys move between. The language tools follow these.
@@ -51,14 +51,8 @@ func (a *app) firstQuestions() {
 func newOnboarding() *onboarding {
 	o := &onboarding{}
 	for _, lang := range lsp.Languages {
-		status := "missing"
-		needs := strings.Fields(lang.Server.Install)[0]
-		if _, err := exec.LookPath(lang.Server.Command); err == nil {
-			status = "installed"
-		} else if _, err := exec.LookPath(needs); err != nil {
-			status = "needs " + needs
-		}
-		o.tools = append(o.tools, toolChoice{Language: lang, status: status})
+		status, command := languageStatus(lang.Server)
+		o.tools = append(o.tools, toolChoice{Language: lang, status: status, command: command})
 	}
 	return o
 }
@@ -85,7 +79,7 @@ func (o *onboarding) theme() string {
 	if o.light {
 		return "light"
 	}
-	return "dark"
+	return config.DefaultTheme
 }
 
 func (a *app) handleOnboardKey(ev *tcell.EventKey) {
@@ -142,16 +136,60 @@ func (a *app) finishOnboardingAgain(o *onboarding) {
 	a.askInstalls(o)
 }
 
-// askInstalls asks before running each picked install.
+// languageStatus is "installed", "missing" with the command that installs it here, or "needs" and
+// the tools it can't install without.
+func languageStatus(srv lsp.Server) (status, command string) {
+	if srv.Installed() {
+		return "installed", ""
+	}
+	command, needs := srv.InstallCommand()
+	if command == "" {
+		return "needs " + needs, ""
+	}
+	return "missing", command
+}
+
+// askInstalls asks before running the picked installs.
 func (a *app) askInstalls(o *onboarding) {
+	var picked []lsp.Language
 	for _, t := range o.tools {
 		if t.picked {
-			command := t.Server.Install
-			a.ask(fmt.Sprintf("Install %s for %s by running: %s", t.Server.Name, t.Name, command),
-				choice{'r', "Run", func() { a.runInstall(command) }},
-				choice{'s', "Skip", func() {}})
+			picked = append(picked, t.Language)
 		}
 	}
+	if len(picked) > 0 {
+		a.installLanguages(picked)
+	}
+}
+
+// installLanguages asks once before running the installs of the languages not yet installed, each
+// in a terminal tab of its own.
+func (a *app) installLanguages(langs []lsp.Language) {
+	var commands, names, missing []string
+	for _, l := range langs {
+		switch status, command := languageStatus(l.Server); {
+		case status == "missing":
+			commands, names = append(commands, command), append(names, l.Name)
+		case status != "installed":
+			missing = append(missing, l.Name+" "+status)
+		}
+	}
+	if len(missing) > 0 {
+		a.message = "Can't install " + strings.Join(missing, "; ") + "."
+	}
+	if len(commands) == 0 {
+		if len(missing) == 0 {
+			a.message = "Already installed."
+		}
+		return
+	}
+	a.ask(fmt.Sprintf("Install language support for %s by running: %s", strings.Join(names, ", "), strings.Join(commands, "  ·  ")),
+		choice{'r', "Run", func() {
+			for _, c := range commands {
+				a.runInstall(c)
+			}
+		}},
+		choice{'s', "Skip", func() {}})
 }
 
 // runInstall shows the install in a terminal tab, so its output and any failure can be read. It runs
@@ -182,15 +220,16 @@ func (o *onboarding) detail() []string {
 	case "installed":
 		return []string{t.Server.Name + " is ready to use."}
 	case "missing":
-		return []string{"Space selects it. You'll be asked before this runs:", t.Server.Install}
+		return []string{"Space selects it. You'll be asked before this runs:", t.command}
 	}
-	return []string{strings.TrimPrefix(t.status, "needs ") + " isn't installed, and this needs it:", t.Server.Install}
+	return []string{"Installing " + t.Server.Name + " needs " + strings.TrimPrefix(t.status, "needs ") + ", and none is installed."}
 }
 
-// onboardNotes are what the screen discloses or explains (Q-79, Q-80).
+// onboardNotes are what the screen explains or discloses (Q-79, Q-80). The first, tips, is left out
+// when the screen is short.
 func onboardNotes(goos string) []string {
 	notes := []string{
-		"Shortcuts come in families: Alt+letter goes or shows, Alt+Shift+letter makes, Ctrl+Space goes in and out of a tab. Alt+P and Alt+D switch project and folder from anywhere. F1 or Alt+K lists them, F10 or Alt+M opens the menus.",
+		"Shortcuts come in families: Alt+letter goes or shows, Alt+Shift+letter makes, Ctrl+Space goes in and out of a tab. Alt+P and Alt+D switch project and folder from anywhere. F1 finds any command and shows its key, F10 or Alt+M opens the menus.",
 		"LazyCode looks on GitHub for a new version once a day. Set check = false under [updates] in :config to stop that.",
 	}
 	if goos == "darwin" {
@@ -207,9 +246,15 @@ func (a *app) drawOnboard(w, h int) {
 		notes = append(notes, wrapText(part, width)...)
 	}
 	notes = append(notes, "")
-	for _, note := range onboardNotes(runtime.GOOS) {
-		notes = append(notes, append(wrapText(note, width), "")...)
+	all := onboardNotes(runtime.GOOS)
+	var rest []string
+	for _, note := range all[1:] {
+		rest = append(rest, append(wrapText(note, width), "")...)
 	}
+	if tips := append(wrapText(all[0], width), ""); 10+len(o.tools)+len(notes)+len(tips)+len(rest) <= h {
+		notes = append(notes, tips...) // On a short screen the tips go; what's disclosed stays (Q-79).
+	}
+	notes = append(notes, rest...)
 	x0, y := (w-width)/2, max(0, (h-(8+len(o.tools)+len(notes)))/2)
 	maxX := x0 + width
 

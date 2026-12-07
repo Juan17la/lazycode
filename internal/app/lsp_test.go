@@ -24,6 +24,12 @@ type fakeLSPConfig struct {
 	Definition json.RawMessage `json:"definition"`
 	Rename     json.RawMessage `json:"rename"`
 	Formatting json.RawMessage `json:"formatting"`
+	Init       json.RawMessage `json:"init"` // The capabilities object.
+	Completion json.RawMessage `json:"completion"`
+	Resolve    json.RawMessage `json:"resolve"`
+	Signature  json.RawMessage `json:"signature"`
+	Hover      json.RawMessage `json:"hover"`
+	Problems   json.RawMessage `json:"problems"` // Published for each file opened or changed.
 	DelayMS    int             `json:"delay_ms"`
 	CrashOn    string          `json:"crash_on"` // A method: the server exits when asked it.
 }
@@ -70,6 +76,11 @@ func runFakeLSP(path string) {
 			os.Exit(0)
 		}
 		if m.ID == nil {
+			var doc struct{ TextDocument struct{ URI string } }
+			if json.Unmarshal(m.Params, &doc) == nil && len(cfg.Problems) > 0 && strings.HasPrefix(m.Method, "textDocument/did") && m.Method != "textDocument/didClose" {
+				send(map[string]any{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+					"params": map[string]any{"uri": doc.TextDocument.URI, "diagnostics": cfg.Problems}})
+			}
 			continue
 		}
 		if strings.HasSuffix(m.Method, cfg.CrashOn) && cfg.CrashOn != "" {
@@ -79,6 +90,23 @@ func runFakeLSP(path string) {
 		switch m.Method {
 		case "initialize":
 			result = []byte(`{"capabilities":{}}`)
+			if len(cfg.Init) > 0 {
+				result = []byte(`{"capabilities":` + string(cfg.Init) + `}`)
+			}
+		case "textDocument/completion":
+			result = cfg.Completion
+		case "completionItem/resolve": // Its answer for the item it names, and the item as it is for others.
+			var asked, answer struct{ Label string }
+			json.Unmarshal(m.Params, &asked)     //nolint:errcheck // Compared below.
+			json.Unmarshal(cfg.Resolve, &answer) //nolint:errcheck // As above.
+			result = cfg.Resolve
+			if asked.Label != answer.Label {
+				result = m.Params
+			}
+		case "textDocument/signatureHelp":
+			result = cfg.Signature
+		case "textDocument/hover":
+			result = cfg.Hover
 		case "textDocument/definition":
 			time.Sleep(time.Duration(cfg.DelayMS) * time.Millisecond)
 			result = cfg.Definition
@@ -297,7 +325,7 @@ func TestRenameOfAnEditedFileAsksToSaveFirst(t *testing.T) {
 	u.press("x")
 	u.key(tcell.KeyF2)
 	u.wait("Save main.go first")
-	if strings.Contains(readLog(log), "rename") {
+	if strings.Contains(readLog(log), "textDocument/rename") { // Typing x may have started the server.
 		t.Error("a rename was asked of an unsaved file")
 	}
 }
@@ -324,7 +352,7 @@ func TestMissingServerSaysHowToGetItAndEditingGoesOn(t *testing.T) {
 	u.open("main.go")
 	u.post(tcell.NewEventKey(tcell.KeyF12, 0, 0))
 	u.wait("gopls isn't installed")
-	u.wait("go install golang.org/x/tools/gopls@latest")
+	u.wait("needs go or brew") // Nothing here can install it, so it says what would.
 	u.press("ok")
 	u.wait("okpackage main")
 }
@@ -403,7 +431,7 @@ func TestEditsAreSentWholeBeforeARequest(t *testing.T) {
 	waitLog(t, log, "didOpen")
 	u.press("x")
 	u.post(tcell.NewEventKey(tcell.KeyF12, 0, 0))
-	waitLog(t, log, "didChange")
+	waitLog(t, log, "textDocument/didChange")
 	if got := readLog(log); !strings.Contains(got, `"text":"xa\r\nb\r\n"`) {
 		t.Errorf("the text with CRLF wasn't sent whole:\n%s", got)
 	}
@@ -465,4 +493,31 @@ func TestRealGoplsThroughTheUI(t *testing.T) {
 	u.wait("Formatted with gopls")
 	u.key(tcell.KeyCtrlS)
 	u.waitFile("main.go", strings.ReplaceAll(strings.ReplaceAll(src, "Greet", "GreetHello"), "Greet()  \n", "Greet()\n"))
+}
+
+func TestRealGoplsCompletionAddsTheImport(t *testing.T) {
+	if _, err := exec.LookPath("gopls"); err != nil {
+		t.Skip("gopls isn't installed")
+	}
+	if testing.Short() {
+		t.Skip("starts gopls")
+	}
+	home := t.TempDir()
+	for _, name := range []string{"GOCACHE", "GOPATH"} {
+		t.Setenv(name, filepath.Join(home, name))
+	}
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOTOOLCHAIN", "local")
+	u := start(t, map[string]string{"go.mod": "module example.com/t\n\ngo 1.21\n", "main.go": "package main\n\nfunc main() {\n\t\n}\n"})
+	u.open("main.go")
+	for range 3 {
+		u.key(tcell.KeyDown)
+	}
+	u.key(tcell.KeyEnd)
+	u.press("strings.ToUpp")
+	u.wait("ToUpper")
+	u.key(tcell.KeyEnter)
+	u.press("x") // The parameter is a placeholder, selected: typing replaces it.
+	u.mod(tcell.KeyCtrlS, tcell.ModCtrl)
+	u.waitFile("main.go", "package main\n\nimport \"strings\"\n\nfunc main() {\n\tstrings.ToUpper(x)\n}\n")
 }

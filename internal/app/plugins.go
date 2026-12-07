@@ -96,6 +96,7 @@ func (a *app) syncLanguagePacks() {
 		if l.Server.Command != "" {
 			servers = append(servers, lsp.Pack{Extensions: l.Extensions, Server: lsp.Server{
 				Name: l.Name, Command: l.Server.Command, Args: l.Server.Args, Markers: l.Server.Markers,
+				Settings: l.Server.Settings, InitOptions: l.Server.InitOptions,
 			}})
 		}
 		if l.Colours != nil {

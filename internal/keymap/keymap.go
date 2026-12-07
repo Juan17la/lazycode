@@ -63,7 +63,8 @@ const Template = `# Change a key by giving it an action, or turn one off with "n
 //	Alt+Shift+letter   make something: Project, Folder, Terminal, AI session, Split
 //	Alt+, Alt+. Alt+W  move: previous and next tab (the < and > keys), next area (panels, splits, dock)
 //	Ctrl+letter        this file and tab: save, find, replace, new file, close
-//	F-key              the selected thing: F2 rename, F3 format, F12 definition. F1 and F10 are help and menu
+//	F-key              the selected thing: F2 rename, F3 format, F8 next problem, F12 definition, Alt+/ suggest,
+//	                   Alt+I docs. F1 and F10 are help and menu
 //
 // Switching project (Alt+P), folder (Alt+D), area (Alt+W) and the tab's place (Alt+V) work inside a
 // terminal tab too (FromTerminal). Alt+P is also Claude Code's model picker and Alt+D bash's delete-word.
@@ -74,12 +75,12 @@ var defaults = map[Context]map[string]string{
 	Global: {
 		"alt+e": "view.files", "alt+g": "view.git", "alt+f": "view.search", "alt+a": "ai.mode", "alt+t": "view.terminal",
 		"alt+p": "project.switch", "alt+d": "directory.switch", "alt+r": "run.play",
-		"alt+m": "app.menu", "alt+s": "app.settings", "alt+k": "app.shortcuts", "alt+x": "command.open", "alt+z": "view.wrap",
+		"alt+m": "app.menu", "alt+s": "app.settings", "alt+k": "app.shortcuts", "alt+u": "app.usage", "alt+x": "command.open", "alt+z": "view.wrap",
 		"alt+shift+p": "project.new", "alt+shift+f": "directory.add", "alt+shift+t": "terminal.new", "alt+shift+a": "session.new",
 		"alt+shift+s": "split.right", "alt+shift+b": "split.down",
 		"alt+,": "tab.previous", "alt+.": "tab.next", "alt+w": "focus.next", "alt+tab": "focus.next", "alt+v": "view.move",
 		"ctrl+b": "panel.toggle_second", "ctrl+w": "tab.close", "alt+q": "tab.close", "ctrl+p": "file.open_by_name", "ctrl+n": "file.new", "ctrl+q": "app.quit",
-		"f1": "app.shortcuts", "f10": "app.menu",
+		"f1": "app.palette", "f10": "app.menu",
 	},
 	Editor: {
 		"left": "move.left", "right": "move.right", "up": "move.up", "down": "move.down",
@@ -96,7 +97,8 @@ var defaults = map[Context]map[string]string{
 		"ctrl+c": "edit.copy", "ctrl+x": "edit.cut", "ctrl+v": "edit.paste",
 		"ctrl+z": "edit.undo", "ctrl+y": "edit.redo", "ctrl+shift+z": "edit.redo",
 		"ctrl+s": "file.save", "ctrl+f": "find.open", "ctrl+r": "find.replace",
-		"f12": "lsp.definition", "f2": "lsp.rename", "f3": "lsp.format",
+		"f12": "lsp.definition", "alt+/": "lsp.complete", "f2": "lsp.rename", "f3": "lsp.format",
+		"alt+i": "lsp.hover", "f8": "lsp.next_problem", "shift+f8": "lsp.previous_problem",
 		"alt+up": "cursor.add_above", "alt+down": "cursor.add_below", "ctrl+alt+up": "cursor.add_above", "ctrl+alt+down": "cursor.add_below",
 		"ctrl+shift+up": "line.move_up", "ctrl+shift+down": "line.move_down", "alt+shift+up": "line.copy_up", "alt+shift+down": "line.copy_down",
 		"ctrl+shift+k": "line.delete", "ctrl+enter": "line.insert_below", "ctrl+j": "line.insert_below", "ctrl+shift+enter": "line.insert_above",
@@ -108,6 +110,7 @@ var defaults = map[Context]map[string]string{
 		"enter": "tree.select", "tab": "tab.enter", "r": "tree.refresh", ":": "command.open",
 		"n": "panel.new", "f2": "lsp.rename", "delete": "session.hide", "ctrl+z": "tree.undo_delete",
 		"/": "panel.search", "f": "session.fork", "p": "session.pin", "w": "session.worktree",
+		"[": "sidebar.tab", "]": "sidebar.tab", "t": "session.show",
 	},
 }
 
@@ -125,6 +128,7 @@ var Catalog = []Entry{
 	{"Move around", "tab.next", "Next tab"},
 	{"Move around", "tab.close", "Close the tab"},
 	{"Move around", "view.move", "Move to the other panel, or a terminal to the other area"},
+	{"Move around", "sidebar.tab", "Orchestrator sidebar: Threads or Pipelines"},
 	{"Move around", "command.open", "Command bar"},
 	{"Move around", "app.menu", "Menu bar"},
 	{"Show", "view.files", "Files"},
@@ -141,7 +145,7 @@ var Catalog = []Entry{
 	{"Make and run", "session.new", "New AI session"},
 	{"Make and run", "split.right", "Split right"},
 	{"Make and run", "split.down", "Split below"},
-	{"Make and run", "run.play", "Run this folder"},
+	{"Make and run", "run.play", "Run this folder, and see what's running"},
 	{"This file", "file.save", "Save"},
 	{"This file", "find.open", "Find"},
 	{"This file", "find.replace", "Replace"},
@@ -167,9 +171,15 @@ var Catalog = []Entry{
 	{"Lines and cursors", "edit.delete_word_right", "Delete the word after"},
 	{"Language", "lsp.rename", "Rename the symbol"},
 	{"Language", "lsp.format", "Format the file"},
-	{"Language", "lsp.definition", "Go to definition"},
+	{"Language", "lsp.definition", "Go to definition (or Ctrl+click)"},
+	{"Language", "lsp.complete", "Suggest completions"},
+	{"Language", "lsp.hover", "Show the docs and problems here"},
+	{"Language", "lsp.next_problem", "Next problem"},
+	{"Language", "lsp.previous_problem", "Previous problem"},
 	{"App", "app.settings", "Settings"},
-	{"App", "app.shortcuts", "These shortcuts"},
+	{"App", "app.usage", "Usage and statistics"},
+	{"App", "app.palette", "Command palette: find and run any command"},
+	{"App", "app.shortcuts", "Keyboard shortcuts: these keys"},
 	{"App", "app.quit", "Quit"},
 }
 

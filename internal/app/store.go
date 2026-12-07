@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/Juan17la/lazycode/internal/lsp"
 	"github.com/Juan17la/lazycode/internal/plugin"
 	"github.com/Juan17la/lazycode/internal/store"
 )
@@ -28,21 +30,31 @@ func (a *app) storeCommand() {
 		entries, err := client.List(ctx)
 		a.post(func() {
 			a.storeApp.busy = false
+			a.showStore(entries) // Language support needs no index, so it shows even offline.
 			if err != nil {
-				a.message = "Couldn't open the store: " + err.Error()
-				return
+				a.message = "Couldn't reach the store, so only language support shows: " + err.Error()
 			}
-			a.showStore(entries)
 		})
 	}()
 }
 
 func (a *app) showStore(entries []store.Entry) {
-	if len(entries) == 0 {
-		a.message = "The store has no plugins yet."
-		return
-	}
 	s := &switcher{title: "Plugin store"}
+	langs := lsp.Languages
+	s.labels = append(s.labels, "All languages  "+languageNames(langs))
+	for _, l := range langs {
+		status, command := languageStatus(l.Server)
+		label := l.Name + " support"
+		switch status {
+		case "installed":
+			label += "  (installed)"
+		case "missing":
+			label += "  " + command
+		default:
+			label += "  (" + status + ")"
+		}
+		s.labels = append(s.labels, label)
+	}
 	for _, e := range entries {
 		label := e.Name + " " + e.Version + "  " + e.Description
 		if m, _, err := a.installed(e.Name); err == nil {
@@ -54,7 +66,16 @@ func (a *app) showStore(entries []store.Entry) {
 		}
 		s.labels = append(s.labels, label)
 	}
-	s.pick = func(i int) { a.storeInstall(entries[i]) }
+	s.pick = func(i int) {
+		switch {
+		case i == 0:
+			a.installLanguages(langs)
+		case i <= len(langs):
+			a.installLanguages(langs[i-1 : i])
+		default:
+			a.storeInstall(entries[i-1-len(langs)])
+		}
+	}
 	a.message = ""
 	a.switcher = s
 }
@@ -93,4 +114,12 @@ func (a *app) askStorePlugin(m plugin.Manifest, downloaded string) {
 	}, func() {
 		os.RemoveAll(downloaded) //nolint:errcheck // Cleaned at the next start otherwise.
 	})
+}
+
+func languageNames(langs []lsp.Language) string {
+	names := make([]string, len(langs))
+	for i, l := range langs {
+		names[i] = l.Name
+	}
+	return strings.Join(names, ", ")
 }

@@ -564,7 +564,7 @@ func TestRoot(t *testing.T) {
 }
 
 func TestForPath(t *testing.T) {
-	for path, want := range map[string]string{"a.go": "go", "a.py": "python", "a.ts": "typescript", "a.tsx": "typescriptreact", "a.js": "javascript", "a.mjs": "javascript", "a.jsx": "javascriptreact", "a.rs": "", "a": ""} {
+	for path, want := range map[string]string{"a.go": "go", "a.py": "python", "a.ts": "typescript", "a.tsx": "typescriptreact", "a.js": "javascript", "a.mjs": "javascript", "a.jsx": "javascriptreact", "a.rs": "rust", "a.zig": "", "a": ""} {
 		if _, id, _ := ForPath(path); id != want {
 			t.Errorf("%s: %q, want %q", path, id, want)
 		}
@@ -576,5 +576,107 @@ func TestForPath(t *testing.T) {
 	srv, _, _ = ForPath("a.py")
 	if srv.Command != "pyright-langserver" || !slices.Equal(srv.Args, []string{"--stdio"}) {
 		t.Errorf("%+v", srv)
+	}
+}
+
+func TestParseCompletion(t *testing.T) {
+	list := `{"isIncomplete":true,"items":[
+		{"label":"b","sortText":"2","filterText":"bee"},
+		{"label":"Println","insertText":"Println","sortText":"1","detail":"func(a ...any)","kind":3},
+		{"label":"fmt","textEdit":{"newText":"fmt.${1}","range":{"start":{"line":0,"character":1},"end":{"line":0,"character":2}}},"insertTextFormat":2,"sortText":"0"},
+		{"label":"./util","textEdit":{"newText":"./util","insert":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}},"replace":{"start":{"line":1,"character":0},"end":{"line":1,"character":3}}},"sortText":"3",
+		 "additionalTextEdits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"x"}]},
+		"not an item"]}`
+	items, more, err := parseCompletion([]byte(list), true)
+	if err != nil || len(items) != 4 || !more {
+		t.Fatal(items, more, err)
+	}
+	if items[0].Text != "fmt.${1}" || !items[0].Snippet || items[0].Range.End.Character != 2 || items[0].Resolved {
+		t.Errorf("snippet with a range: %+v", items[0])
+	}
+	if items[1].Detail != "func(a ...any)" || items[1].Kind != 3 || items[1].Range != nil {
+		t.Errorf("plain item: %+v", items[1])
+	}
+	if items[2].Text != "b" || items[2].Filter != "bee" {
+		t.Errorf("filterText: %+v", items[2])
+	}
+	if items[3].Range.End.Character != 1 || len(items[3].Edits) != 1 || !items[3].Resolved {
+		t.Errorf("insert range and edits: %+v", items[3])
+	}
+	if items, _, err := parseCompletion([]byte(`null`), false); err != nil || items != nil {
+		t.Error(items, err)
+	}
+	if items, _, err := parseCompletion([]byte(`[{"label":"x"}]`), false); err != nil || len(items) != 1 || !items[0].Resolved {
+		t.Error(items, err)
+	}
+}
+
+func TestParseSignature(t *testing.T) {
+	sig, ok, err := parseSignature([]byte(`{"signatures":[{"label":"f(a int, b 😀 string)","parameters":[{"label":"a int"},{"label":[9,20]}],"activeParameter":1}],"activeParameter":0}`))
+	if err != nil || !ok {
+		t.Fatal(sig, err)
+	}
+	if got := sig.Label[sig.Active[0]:sig.Active[1]]; got != "b 😀 string" {
+		t.Errorf("active parameter by UTF-16 offsets, the signature's own index: %q", got)
+	}
+	sig, _, _ = parseSignature([]byte(`{"signatures":[{"label":"s(s string)","parameters":[{"label":"s string"}],"documentation":{"kind":"plaintext","value":"a *b*"}}]}`))
+	if got := sig.Label[sig.Active[0]:sig.Active[1]]; got != "s string" || sig.Doc != "```\na *b*\n```" {
+		t.Errorf("a name is found among the parameters, not in the function's name: %q, doc %q", got, sig.Doc)
+	}
+	if _, ok, err := parseSignature([]byte(`null`)); ok || err != nil {
+		t.Error("null is no call")
+	}
+	if _, ok, _ := parseSignature([]byte(`{"signatures":[]}`)); ok {
+		t.Error("no signatures is no call")
+	}
+}
+
+func TestSettingsSectionsAndPython(t *testing.T) {
+	settings := map[string]any{"python": map[string]any{"analysis": map[string]any{"x": 1}}}
+	if got := fmt.Sprint(section(settings, "python.analysis")); got != "map[x:1]" {
+		t.Errorf("section: %s", got)
+	}
+	if section(settings, "python.nothing.here") != nil || section(nil, "x") != nil || section(settings, "") == nil {
+		t.Error("section of what isn't there")
+	}
+	root := t.TempDir()
+	if got := settingsFor(pyright, root); fmt.Sprint(got) != fmt.Sprint(pyright.Settings) {
+		t.Errorf("no virtual environment: %v", got)
+	}
+	exe := filepath.Join(root, ".venv", "bin", "python")
+	if runtime.GOOS == "windows" {
+		exe = filepath.Join(root, ".venv", "Scripts", "python.exe")
+	}
+	os.MkdirAll(filepath.Dir(exe), 0o755) //nolint:errcheck // Checked by the write.
+	if err := os.WriteFile(exe, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := section(settingsFor(pyright, root), "python.pythonPath"); got != exe {
+		t.Errorf("the project's Python: %v", got)
+	}
+	if settingsFor(gopls, root)["gopls"] == nil {
+		t.Error("gopls lost its settings")
+	}
+}
+
+func TestHoverTextAndDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`{"kind":"markdown","value":"**x**"}`, "**x**"},
+		{`"plain"`, "plain"},
+		{`[{"language":"go","value":"func f()"},"docs"]`, "```go\nfunc f()\n```\n\ndocs"},
+		{`{"kind":"plaintext","value":"a *b*"}`, "```\na *b*\n```"},
+	} {
+		if got := hoverText([]byte(tc.raw)); got != tc.want {
+			t.Errorf("hoverText(%s) = %q", tc.raw, got)
+		}
+	}
+	c := &Client{}
+	var gotPath string
+	var got []Diagnostic
+	c.OnDiagnostics(func(path string, ds []Diagnostic) { gotPath, got = path, ds })
+	uri := FileURI(filepath.Join(t.TempDir(), "a.go"))
+	c.publish([]byte(`{"uri":"` + uri + `","diagnostics":[{"range":{},"message":"bad"},{"range":{},"severity":2,"message":"meh"}]}`))
+	if FileURI(gotPath) != uri || len(got) != 2 || got[0].Severity != 1 || got[1].Severity != 2 {
+		t.Errorf("published %q %+v", gotPath, got)
 	}
 }

@@ -115,9 +115,11 @@ type Language struct {
 	Name       string           `toml:"name"`
 	Extensions []string         `toml:"extensions"`
 	Server     struct {
-		Command string   `toml:"command"`
-		Args    []string `toml:"args"`
-		Markers []string `toml:"markers"`
+		Command     string         `toml:"command"`
+		Args        []string       `toml:"args"`
+		Markers     []string       `toml:"markers"`
+		Settings    map[string]any `toml:"settings"`     // What the server asks for with workspace/configuration.
+		InitOptions map[string]any `toml:"init_options"` // initializationOptions.
 	} `toml:"server"`
 }
 

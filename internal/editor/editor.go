@@ -1029,3 +1029,6 @@ func (e *Editor) ReplaceAll(query, replacement string) (int, error) {
 	e.edited()
 	return len(found), nil
 }
+
+// IndentUnit is one level of indent as this file writes it: a tab, or spaces.
+func (e *Editor) IndentUnit() string { return e.indentUnit(0) }

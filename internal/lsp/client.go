@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -31,16 +33,25 @@ type Client struct {
 	Server Server
 	Root   string
 
-	cmd   *exec.Cmd
-	out   chan []byte // Messages to write, in order, so didChange can't pass the request after it.
-	dead  chan struct{}
-	gone  chan struct{} // Closed when the process has exited.
-	mu    sync.Mutex
-	err   error // Why it died, once dead is closed.
-	next  int64
-	wait  map[int64]chan reply
-	docs  map[string]docState
-	stuck int
+	cmd    *exec.Cmd
+	out    chan []byte // Messages to write, in order, so didChange can't pass the request after it.
+	dead   chan struct{}
+	gone   chan struct{} // Closed when the process has exited.
+	mu     sync.Mutex
+	syncMu sync.Mutex
+	err    error // Why it died, once dead is closed.
+	next   int64
+	wait   map[int64]chan reply
+	docs   map[string]docState
+	stuck  int
+
+	// From the server's answer to initialize. Set before Start returns, and read only after.
+	Triggers    string // Characters that open completion, such as "." and "/".
+	SigTriggers string // Characters that show a call's parameters, such as "(" and ",".
+	resolves    bool   // It fills in completion items on completionItem/resolve.
+
+	settings    map[string]any
+	diagnostics func(path string, ds []Diagnostic) // Called on the reading goroutine.
 }
 
 type docState struct {
@@ -98,7 +109,7 @@ func Start(srv Server, root string, abort <-chan struct{}) (*Client, error) {
 	c := &Client{
 		Server: srv, Root: root, cmd: cmd,
 		out: make(chan []byte, 64), dead: make(chan struct{}), gone: make(chan struct{}),
-		wait: map[int64]chan reply{}, docs: map[string]docState{},
+		wait: map[int64]chan reply{}, docs: map[string]docState{}, settings: settingsFor(srv, root),
 	}
 	go func() {
 		cmd.Wait() //nolint:errcheck // Only that it ended matters.
@@ -133,17 +144,54 @@ func (c *Client) handshake() error {
 			"textDocument": map[string]any{
 				"synchronization": map[string]any{},
 				"definition":      map[string]any{"linkSupport": true},
-				"rename":          map[string]any{},
-				"formatting":      map[string]any{},
+				"completion": map[string]any{"contextSupport": true, "completionItem": map[string]any{
+					"snippetSupport": true, "insertReplaceSupport": true,
+					"resolveSupport":      map[string]any{"properties": []string{"additionalTextEdits", "detail", "documentation"}},
+					"documentationFormat": []string{"markdown", "plaintext"}}},
+				"signatureHelp": map[string]any{"signatureInformation": map[string]any{
+					"documentationFormat":  []string{"markdown", "plaintext"},
+					"parameterInformation": map[string]any{"labelOffsetSupport": true}, "activeParameterSupport": true}},
+				"rename":             map[string]any{},
+				"formatting":         map[string]any{},
+				"publishDiagnostics": map[string]any{},
+				"hover":              map[string]any{"contentFormat": []string{"markdown", "plaintext"}},
 			},
 			// documentChanges, and no resource operations: renaming a file is refused, so none are asked for.
 			"workspace": map[string]any{"workspaceEdit": map[string]any{"documentChanges": true}, "workspaceFolders": true, "configuration": true},
 		},
 	}
-	if _, err := c.call("initialize", params, startTimeout); err != nil {
+	if c.Server.InitOptions != nil {
+		params["initializationOptions"] = c.Server.InitOptions
+	}
+	raw, err := c.call("initialize", params, startTimeout)
+	if err != nil {
 		return err
 	}
-	return c.notify("initialized", map[string]any{})
+	var init struct {
+		Capabilities struct {
+			CompletionProvider *struct {
+				TriggerCharacters []string `json:"triggerCharacters"`
+				ResolveProvider   bool     `json:"resolveProvider"`
+			} `json:"completionProvider"`
+			SignatureHelpProvider *struct {
+				TriggerCharacters []string `json:"triggerCharacters"`
+			} `json:"signatureHelpProvider"`
+		} `json:"capabilities"`
+	}
+	if json.Unmarshal(raw, &init) == nil && init.Capabilities.CompletionProvider != nil {
+		cp := init.Capabilities.CompletionProvider
+		c.Triggers, c.resolves = strings.Join(cp.TriggerCharacters, ""), cp.ResolveProvider
+	}
+	if sp := init.Capabilities.SignatureHelpProvider; sp != nil {
+		c.SigTriggers = strings.Join(sp.TriggerCharacters, "")
+	}
+	if err := c.notify("initialized", map[string]any{}); err != nil {
+		return err
+	}
+	if c.settings == nil {
+		return nil
+	}
+	return c.notify("workspace/didChangeConfiguration", map[string]any{"settings": c.settings}) // Some servers only read them then.
 }
 
 func baseName(path string) string {
@@ -219,8 +267,10 @@ func (c *Client) readLoop(r *bufio.Reader) {
 		switch {
 		case m.Method != "" && m.ID != nil:
 			go c.answerRequest(m) // Writing can wait for the server to read, and reading mustn't.
+		case m.Method == "textDocument/publishDiagnostics":
+			c.publish(m.Params)
 		case m.Method != "":
-			// Notifications such as diagnostics and logs aren't used yet.
+			// Notifications such as logs and progress aren't used.
 		case m.ID != nil:
 			var id int64
 			if json.Unmarshal(*m.ID, &id) != nil {
@@ -247,9 +297,13 @@ func (c *Client) answerRequest(m message) {
 	var result any
 	switch m.Method {
 	case "workspace/configuration":
-		var p struct{ Items []json.RawMessage }
+		var p struct{ Items []struct{ Section string } }
 		json.Unmarshal(m.Params, &p) //nolint:errcheck // No items gives an empty list.
-		result = make([]any, len(p.Items))
+		answers := make([]any, len(p.Items))
+		for i, it := range p.Items {
+			answers[i] = section(c.settings, it.Section)
+		}
+		result = answers
 	case "workspace/workspaceFolders":
 		result = []map[string]string{{"uri": FileURI(c.Root), "name": baseName(c.Root)}}
 	case "workspace/applyEdit":
@@ -354,6 +408,8 @@ func (c *Client) call(method string, params any, timeout time.Duration) (json.Ra
 // sends the whole text again if it changed (full sync, no change tracking). It runs before each
 // request, so the server answers for the same text the editor sent.
 func (c *Client) Sync(path, languageID string, text []byte) error {
+	c.syncMu.Lock() // One at a time, so that versions reach the server in order.
+	defer c.syncMu.Unlock()
 	uri := FileURI(path)
 	sum := sha256.Sum256(text)
 	c.mu.Lock()
@@ -552,4 +608,310 @@ func (c *Client) Format(path string, tabSize int, spaces bool) ([]TextEdit, erro
 		return nil, fmt.Errorf("unexpected format answer: %w", err)
 	}
 	return edits, nil
+}
+
+// CompletionItem is one suggestion. Text is what replaces the word being typed, or Range when the
+// server names what it replaces; Snippet says it holds $1 and ${2:name} placeholders. Edits are
+// other changes it brings, such as an import, against the text the server was asked about.
+type CompletionItem struct {
+	Label, Detail, Text string
+	Doc                 string // Documentation, as markdown.
+	Filter              string // What typing is matched against: the filterText, else the label.
+	Kind                int    // CompletionItemKind, 0 if not given.
+	Snippet             bool
+	Range               *Range
+	Edits               []TextEdit
+	Resolved            bool // Nothing more to ask the server for.
+	sortText            string
+	raw                 json.RawMessage
+}
+
+// Completion triggers say why completion was asked for.
+const (
+	Invoked    = 1 // Typing a word, or asked for by key.
+	Triggered  = 2 // A trigger character was typed.
+	Incomplete = 3 // Typing on, after an answer that said it was incomplete.
+)
+
+// Completion returns what the server suggests at pos, in the server's order, and whether typing on
+// should ask again, as the list is incomplete. trigger is the character typed for Triggered.
+func (c *Client) Completion(path string, pos Position, kind int, trigger string) ([]CompletionItem, bool, error) {
+	ctx := map[string]any{"triggerKind": kind}
+	if kind == Triggered {
+		ctx["triggerCharacter"] = trigger
+	}
+	raw, err := c.call("textDocument/completion", map[string]any{
+		"textDocument": map[string]string{"uri": FileURI(path)}, "position": pos, "context": ctx}, requestTimeout)
+	if err != nil {
+		return nil, false, err
+	}
+	return parseCompletion(raw, c.resolves)
+}
+
+// Resolve asks the server for the rest of an item, such as the import it needs. An item with
+// nothing to ask comes back as it is.
+func (c *Client) Resolve(item CompletionItem) (CompletionItem, error) {
+	if item.Resolved {
+		return item, nil
+	}
+	raw, err := c.call("completionItem/resolve", item.raw, requestTimeout)
+	if err != nil {
+		return item, err
+	}
+	var it rawItem
+	if err := json.Unmarshal(raw, &it); err != nil {
+		return item, fmt.Errorf("unexpected resolve answer: %w", err)
+	}
+	if len(it.AdditionalTextEdits) > 0 {
+		item.Edits = it.AdditionalTextEdits
+	}
+	if it.Detail != "" {
+		item.Detail = it.Detail
+	}
+	if doc := markup(it.Documentation); doc != "" {
+		item.Doc = doc
+	}
+	item.Resolved = true
+	return item, nil
+}
+
+type rawItem struct {
+	Label               string          `json:"label"`
+	Kind                int             `json:"kind"`
+	Detail              string          `json:"detail"`
+	Documentation       json.RawMessage `json:"documentation"`
+	FilterText          string          `json:"filterText"`
+	InsertText          string          `json:"insertText"`
+	InsertTextFormat    int             `json:"insertTextFormat"`
+	SortText            string          `json:"sortText"`
+	TextEdit            json.RawMessage `json:"textEdit"`
+	AdditionalTextEdits []TextEdit      `json:"additionalTextEdits"`
+}
+
+func parseCompletion(raw json.RawMessage, resolves bool) ([]CompletionItem, bool, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, false, nil
+	}
+	var items []json.RawMessage
+	incomplete := false
+	if raw[0] == '{' { // A CompletionList.
+		var list struct {
+			IsIncomplete bool              `json:"isIncomplete"`
+			Items        []json.RawMessage `json:"items"`
+		}
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return nil, false, fmt.Errorf("unexpected completion answer: %w", err)
+		}
+		items, incomplete = list.Items, list.IsIncomplete
+	} else if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, false, fmt.Errorf("unexpected completion answer: %w", err)
+	}
+	out := make([]CompletionItem, 0, len(items))
+	for _, r := range items {
+		var it rawItem
+		if json.Unmarshal(r, &it) != nil {
+			continue // One odd item doesn't lose the rest.
+		}
+		x := CompletionItem{Label: it.Label, Detail: it.Detail, Doc: markup(it.Documentation), Kind: it.Kind, Text: it.Label, Filter: it.Label,
+			Snippet: it.InsertTextFormat == 2, Edits: it.AdditionalTextEdits, sortText: it.SortText, raw: r,
+			Resolved: !resolves || len(it.AdditionalTextEdits) > 0}
+		if it.InsertText != "" {
+			x.Text = it.InsertText
+		}
+		if it.FilterText != "" {
+			x.Filter = it.FilterText
+		}
+		// A TextEdit has a range; an InsertReplaceEdit has two, and inserting is what VS Code does by default.
+		var edit struct {
+			NewText string `json:"newText"`
+			Range   *Range `json:"range"`
+			Insert  *Range `json:"insert"`
+		}
+		if len(it.TextEdit) > 0 && json.Unmarshal(it.TextEdit, &edit) == nil {
+			x.Text, x.Range = edit.NewText, edit.Range
+			if edit.Insert != nil {
+				x.Range = edit.Insert
+			}
+		}
+		if x.sortText == "" {
+			x.sortText = it.Label
+		}
+		out = append(out, x)
+	}
+	slices.SortStableFunc(out, func(a, b CompletionItem) int { return strings.Compare(a.sortText, b.sortText) })
+	return out, incomplete, nil
+}
+
+// markup is documentation as markdown: a string or a MarkupContent. Plain text is kept apart from
+// markdown's meanings by a code block.
+func markup(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return strings.TrimSpace(text)
+	}
+	var m struct{ Kind, Value string }
+	if json.Unmarshal(raw, &m) != nil || strings.TrimSpace(m.Value) == "" {
+		return ""
+	}
+	if m.Kind == "plaintext" {
+		return "```\n" + strings.TrimSpace(m.Value) + "\n```"
+	}
+	return strings.TrimSpace(m.Value)
+}
+
+// Signature is the call the cursor is in, for parameter hints. Active is the byte range of the
+// current parameter in Label, empty if none is.
+type Signature struct {
+	Label, Doc string
+	Active     [2]int
+	Count      int // How many signatures there are, as overloads.
+}
+
+// SignatureHelp returns the call around pos, or false outside one.
+func (c *Client) SignatureHelp(path string, pos Position) (Signature, bool, error) {
+	raw, err := c.call("textDocument/signatureHelp", map[string]any{
+		"textDocument": map[string]string{"uri": FileURI(path)}, "position": pos}, requestTimeout)
+	if err != nil {
+		return Signature{}, false, err
+	}
+	return parseSignature(raw)
+}
+
+func parseSignature(raw json.RawMessage) (Signature, bool, error) {
+	var help *struct {
+		Signatures []struct {
+			Label           string          `json:"label"`
+			Documentation   json.RawMessage `json:"documentation"`
+			ActiveParameter *int            `json:"activeParameter"`
+			Parameters      []struct {
+				Label json.RawMessage `json:"label"`
+			} `json:"parameters"`
+		} `json:"signatures"`
+		ActiveSignature int `json:"activeSignature"`
+		ActiveParameter int `json:"activeParameter"`
+	}
+	if err := json.Unmarshal(raw, &help); err != nil {
+		return Signature{}, false, fmt.Errorf("unexpected signature help: %w", err)
+	}
+	if help == nil || len(help.Signatures) == 0 {
+		return Signature{}, false, nil
+	}
+	sig := help.Signatures[max(0, min(help.ActiveSignature, len(help.Signatures)-1))]
+	out := Signature{Label: sig.Label, Doc: markup(sig.Documentation), Count: len(help.Signatures)}
+	active := help.ActiveParameter
+	if sig.ActiveParameter != nil {
+		active = *sig.ActiveParameter
+	}
+	if active >= 0 && active < len(sig.Parameters) {
+		label := sig.Parameters[active].Label
+		var name string
+		var offsets [2]int
+		switch {
+		case json.Unmarshal(label, &name) == nil:
+			open := max(0, strings.IndexByte(sig.Label, '(')) // A name is looked for among the parameters, not in the function's.
+			if i := strings.Index(sig.Label[open:], name); i >= 0 && name != "" {
+				out.Active = [2]int{open + i, open + i + len(name)}
+			}
+		case json.Unmarshal(label, &offsets) == nil: // UTF-16 offsets into the label.
+			out.Active = [2]int{ColumnOffset([]byte(sig.Label), offsets[0]), ColumnOffset([]byte(sig.Label), offsets[1])}
+		}
+	}
+	return out, true, nil
+}
+
+// section is the part of settings a dotted name such as "python.analysis" names, all of it for
+// "", or nil.
+func section(settings map[string]any, name string) any {
+	if settings == nil {
+		return nil
+	}
+	var at any = settings
+	for _, part := range strings.Split(name, ".") {
+		if part == "" {
+			continue
+		}
+		m, ok := at.(map[string]any)
+		if !ok {
+			return nil
+		}
+		at = m[part]
+	}
+	return at
+}
+
+// Diagnostic is a problem the server found in a file. Severity is 1 for an error, 2 a warning, 3
+// information and 4 a hint.
+type Diagnostic struct {
+	Range    Range  `json:"range"`
+	Severity int    `json:"severity"`
+	Message  string `json:"message"`
+	Source   string `json:"source"`
+}
+
+// OnDiagnostics sets what's called with each file's problems, all of them each time, on the
+// goroutine that reads from the server. Set it before opening files.
+func (c *Client) OnDiagnostics(f func(path string, ds []Diagnostic)) {
+	c.mu.Lock()
+	c.diagnostics = f
+	c.mu.Unlock()
+}
+
+func (c *Client) publish(params json.RawMessage) {
+	var p struct {
+		URI         string       `json:"uri"`
+		Diagnostics []Diagnostic `json:"diagnostics"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return
+	}
+	path, err := PathOf(p.URI)
+	c.mu.Lock()
+	f := c.diagnostics
+	c.mu.Unlock()
+	if err != nil || f == nil {
+		return
+	}
+	for i := range p.Diagnostics {
+		if p.Diagnostics[i].Severity == 0 {
+			p.Diagnostics[i].Severity = 1 // Unsaid is an error, as VS Code takes it.
+		}
+	}
+	f(path, p.Diagnostics)
+}
+
+// Hover returns what the server says about the symbol at pos, as markdown, or "".
+func (c *Client) Hover(path string, pos Position) (string, error) {
+	raw, err := c.call("textDocument/hover", map[string]any{
+		"textDocument": map[string]string{"uri": FileURI(path)}, "position": pos}, requestTimeout)
+	if err != nil {
+		return "", err
+	}
+	var h *struct{ Contents json.RawMessage }
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return "", fmt.Errorf("unexpected hover: %w", err)
+	}
+	if h == nil {
+		return "", nil
+	}
+	return hoverText(h.Contents), nil
+}
+
+// hoverText reads a MarkupContent, a MarkedString or a list of MarkedStrings, where a MarkedString
+// is markdown or a piece of code in a language.
+func hoverText(raw json.RawMessage) string {
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		list = []json.RawMessage{raw}
+	}
+	var parts []string
+	for _, r := range list {
+		var code struct{ Language, Value string }
+		if json.Unmarshal(r, &code) == nil && code.Language != "" {
+			parts = append(parts, "```"+code.Language+"\n"+strings.TrimSpace(code.Value)+"\n```")
+		} else if text := markup(r); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }

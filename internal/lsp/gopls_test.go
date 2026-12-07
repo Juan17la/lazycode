@@ -71,6 +71,39 @@ func TestRealGopls(t *testing.T) {
 		t.Errorf("rename edits: %+v", edits)
 	}
 
+	// Completing a package that isn't imported brings its import. gopls says this needs no resolve.
+	if c.Triggers == "" {
+		t.Error("gopls gave no trigger characters")
+	}
+	call := strings.Index(src, "fmt.Println")
+	items, _, err := c.Completion(main, doc.Position(call), Invoked, "")
+	if err != nil || len(items) == 0 {
+		t.Fatalf("completion: %v %v", items, err)
+	}
+	unimported := "package main\n\nfunc f() { strings.Rep }\n"
+	if err := c.Sync(filepath.Join(dir, "other.go"), "go", []byte(unimported)); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err = c.Completion(filepath.Join(dir, "other.go"), NewDoc([]byte(unimported)).Position(strings.Index(unimported, " }")), Invoked, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, it := range items {
+		if strings.HasPrefix(it.Label, "Repeat") || strings.HasPrefix(it.Label, "Replace") {
+			if it, err = c.Resolve(it); err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range it.Edits {
+				found = found || strings.Contains(e.NewText, `"strings"`)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no item brought the strings import: %+v", items)
+	}
+	c.Sync(filepath.Join(dir, "other.go"), "go", []byte(other)) //nolint:errcheck // Put back for the rename below.
+
 	// Format: applying the edits must give what gofmt gives.
 	fmtEdits, err := c.Format(main, 4, false)
 	if err != nil || len(fmtEdits) == 0 {
