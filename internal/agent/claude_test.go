@@ -61,3 +61,17 @@ func TestClaudeArgs(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Claude Code 2.1.332 gives each window's use apart, and no utilization at the top: the fullest window
+// is the plan's limit.
+func TestRateLimitByWindow(t *testing.T) {
+	c := &Claude{in: &sink{}}
+	line := `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795737600,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.42,"resetsAt":1795737600,"status":"allowed"},"seven_day":{"utilization":0.66,"resetsAt":1795849200,"status":"allowed"}}}}`
+	got := c.parse([]byte(line))
+	if len(got) != 1 || got[0].Limit == nil {
+		t.Fatalf("%+v", got)
+	}
+	if l := got[0].Limit; l.Kind != "seven_day" || l.Used < 65.9 || l.Used > 66.1 || l.Resets != 1795849200 {
+		t.Fatalf("%+v", *l)
+	}
+}

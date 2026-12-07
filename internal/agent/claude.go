@@ -36,7 +36,8 @@ const (
 	UserEcho               // Text the tool says the user sent, such as "[Request interrupted by user]".
 	Usage                  // Context, the tokens the last request used.
 	Mode                   // The permission mode changed.
-	Done                   // A turn ended: Cost, Window, IsError, Text for an error.
+	Done                   // A turn ended: Cost, Tokens, Millis, PerTurn, Window, IsError, Text for an error.
+	Limit                  // The tool's plan limit: how much of it is used, and when it resets.
 	Exited                 // The tool stopped: Text is the end of what it printed to stderr.
 )
 
@@ -52,12 +53,38 @@ type Event struct {
 	Mode     string
 	Commands []string
 	Models   []string
+	Labels   []string // Each of Models as the user reads it, with its version: "Opus 5.5 (opus)".
 	Context  int
 	Window   int
 	Cost     float64
+	Tokens   Tokens          // The tokens used: for this turn if PerTurn, else for the whole run so far, as Cost.
+	Millis   int             // How long the turn took, as the tool counts it, if it does.
+	PerTurn  bool            // Cost and Tokens are the turn's own, not a running total.
+	Limit    *RateLimit      // For Limit.
 	Raw      json.RawMessage // A tool call's whole input.
 	Path     string          // The file an edit is about to change.
 	Before   *[]byte         // What it held before, or nil if it didn't exist (O4, for undo).
+}
+
+// Tokens are tokens used, by kind.
+type Tokens struct {
+	In, Out, CacheRead, CacheWrite int
+}
+
+// Add adds o to t.
+func (t *Tokens) Add(o Tokens) {
+	t.In, t.Out, t.CacheRead, t.CacheWrite = t.In+o.In, t.Out+o.Out, t.CacheRead+o.CacheRead, t.CacheWrite+o.CacheWrite
+}
+
+// Total is every token, read from the cache or not.
+func (t Tokens) Total() int { return t.In + t.Out + t.CacheRead + t.CacheWrite }
+
+// RateLimit is how much of a plan's limit is used, as a tool reports it.
+type RateLimit struct {
+	Kind   string  // Such as five_hour or seven_day.
+	Status string  // Such as allowed, allowed_warning or rejected.
+	Used   float64 // Percent used, or -1 if the tool didn't say.
+	Resets int64   // Unix seconds, or 0.
 }
 
 // Edits are the tools that change files, with what names the file in their input.
@@ -98,7 +125,7 @@ func ClaudeArgs(command, id string, resume bool, mode, model, effort string) []s
 
 // StartClaude runs args in dir. on gets every event, from another goroutine, ending with Exited.
 func StartClaude(dir string, args []string, env []string, on func(Event)) (*Claude, error) {
-	cmd := exec.Command(args[0], args[1:]...)
+	cmd := command(args)
 	cmd.Dir, cmd.Env = dir, env
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -215,13 +242,32 @@ type line struct {
 	Response struct {
 		Response struct {
 			Models []struct {
-				Value string `json:"value"`
+				Value       string `json:"value"`
+				DisplayName string `json:"displayName"`
+				Description string `json:"description"`
 			} `json:"models"`
 		} `json:"response"`
 	} `json:"response"`
-	Cost       float64 `json:"total_cost_usd"`
-	IsError    bool    `json:"is_error"`
-	Result     string  `json:"result"`
+	Cost  float64 `json:"total_cost_usd"`
+	Usage struct {
+		usage
+		Output int `json:"output_tokens"`
+	} `json:"usage"`
+	DurationAPI int `json:"duration_api_ms"`
+	Duration    int `json:"duration_ms"`
+	RateLimit   *struct {
+		Status      string   `json:"status"`
+		Resets      int64    `json:"resetsAt"`
+		Kind        string   `json:"rateLimitType"`
+		Utilization *float64 `json:"utilization"`
+		Windows     map[string]struct {
+			Utilization *float64 `json:"utilization"`
+			Resets      int64    `json:"resetsAt"`
+			Status      string   `json:"status"`
+		} `json:"unifiedWindows"`
+	} `json:"rate_limit_info"`
+	IsError    bool   `json:"is_error"`
+	Result     string `json:"result"`
 	ModelUsage map[string]struct {
 		ContextWindow int `json:"contextWindow"`
 	} `json:"modelUsage"`
@@ -259,12 +305,13 @@ func (c *Claude) parse(data []byte) []Event {
 			return []Event{{Kind: Mode, Mode: l.Mode}}
 		}
 	case "control_response":
-		var models []string
+		var models, labels []string
 		for _, m := range l.Response.Response.Models {
 			models = append(models, m.Value)
+			labels = append(labels, ModelLabel(m.Value, m.DisplayName, m.Description))
 		}
 		if len(models) > 0 {
-			return []Event{{Kind: Init, Models: models}}
+			return []Event{{Kind: Init, Models: models, Labels: labels}}
 		}
 	case "control_request":
 		if l.Request.Subtype != "can_use_tool" { // Nothing else is asked for, as no hooks or MCP servers are given.
@@ -316,8 +363,24 @@ func (c *Claude) parse(data []byte) []Event {
 			out = append(out, Event{Kind: Usage, Context: u.Input + u.CacheCreate + u.CacheRead})
 		}
 		return out
+	case "rate_limit_event": // The plan's limit, where Claude Code says it.
+		if r := l.RateLimit; r != nil {
+			lim := &RateLimit{Kind: r.Kind, Status: r.Status, Used: percent(r.Utilization), Resets: r.Resets}
+			// Newer versions say each window's use apart (five_hour, seven_day): the fullest is the limit.
+			for kind, w := range r.Windows {
+				if used := percent(w.Utilization); used > lim.Used {
+					lim.Kind, lim.Used, lim.Resets = kind, used, w.Resets
+					if w.Status != "" {
+						lim.Status = w.Status
+					}
+				}
+			}
+			return []Event{{Kind: Limit, Limit: lim}}
+		}
 	case "result":
-		e := Event{Kind: Done, Cost: l.Cost, IsError: l.IsError && l.Subtype != "error_during_execution"} // That one is an interrupt.
+		e := Event{Kind: Done, Cost: l.Cost, IsError: l.IsError && l.Subtype != "error_during_execution", // That one is an interrupt.
+			Tokens: Tokens{In: l.Usage.Input, Out: l.Usage.Output, CacheRead: l.Usage.CacheRead, CacheWrite: l.Usage.CacheCreate},
+			Millis: max(l.Duration, l.DurationAPI)}
 		for _, u := range l.ModelUsage {
 			e.Window = max(e.Window, u.ContextWindow)
 		}
@@ -327,6 +390,17 @@ func (c *Claude) parse(data []byte) []Event {
 		return []Event{e}
 	}
 	return nil
+}
+
+// percent is a utilization as a percent, read as a fraction up to 1, or -1 when it's not given.
+func percent(u *float64) float64 {
+	switch {
+	case u == nil:
+		return -1
+	case *u <= 1:
+		return *u * 100
+	}
+	return *u
 }
 
 // toolCall is a tool_use as an event. An edit's file is read now, as the message comes before the
@@ -365,6 +439,26 @@ func (c *Claude) toolCall(p content) Event {
 }
 
 // summary is a tool input's most telling field, such as the command or the file.
+// ModelLabel is how a model Claude Code offers reads: the name with its version, from its display name
+// or the start of its description ("Opus 5.5 · For complex work"), then the alias it's chosen by.
+func ModelLabel(value, display, description string) string {
+	name := ""
+	for _, s := range []string{display, description} {
+		first, _, _ := strings.Cut(s, "·")
+		if first = strings.TrimSpace(first); strings.ContainsAny(first, "0123456789") {
+			name = first
+			break
+		}
+	}
+	switch {
+	case name == "":
+		return either(display != "", display, value)
+	case strings.EqualFold(name, value):
+		return name
+	}
+	return name + " (" + value + ")"
+}
+
 func summary(input json.RawMessage) string {
 	var fields map[string]any
 	if json.Unmarshal(input, &fields) != nil {
