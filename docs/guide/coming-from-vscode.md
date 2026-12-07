@@ -11,7 +11,11 @@ Typing works the way you expect: arrow keys, Shift to select, Ctrl+C, X and V, C
 | Ctrl+Shift+L, all occurrences | Ctrl+F2 | `:selectall`. On macOS, Ctrl+K then O |
 | Ctrl+Shift+Z, redo | Ctrl+Shift+Z or Ctrl+Y | |
 | Ctrl+W, close tab | Ctrl+W | |
-| F12, go to definition | F12 | Needs the language server |
+| F12 or Ctrl+click, go to definition | F12 or Ctrl+click | Needs the language server, except on a path in a string, such as an import's, which opens its file |
+| Suggestions (IntelliSense) and snippets | As you type, or Alt+/ | Snippets, words from open files and paths in strings work without a server. Tab moves through a snippet's placeholders, and picking an unimported name adds its import. Not by itself in comments or Markdown |
+| Parameter hints | After `(` and `,` | Needs the language server. Esc hides them |
+| Problems: squiggles, F8 to the next | The same, with the message on the status line | Needs the language server |
+| Hover for docs | Alt+I, or Ctrl+K then I | Shows the problems there too |
 | F2, rename | F2 | Needs the language server |
 | Shift+Alt+F, format | F3 | Needs the language server |
 | Ctrl+Left and Right, by word | Ctrl+Left and Right | |
@@ -22,7 +26,7 @@ Typing works the way you expect: arrow keys, Shift to select, Ctrl+C, X and V, C
 
 | In VS Code | In LazyCode |
 |---|---|
-| Ctrl+Shift+P, command palette | Press `:` in the tree, or Esc then `:` in a file, and type a command such as `:save` |
+| Ctrl+Shift+P or F1, command palette | F1. Or press `:` in the tree, or Esc then `:` in a file, and type a command such as `:save` |
 | Ctrl+Shift+F, search in files | Alt+F, or `:search` |
 | Ctrl+H, replace | Ctrl+R, or `:replace` (Enter replaces, Alt+A replaces all). Replacing across files, from Alt+F, shows every change before making it |
 | Ctrl+B, show or hide the side bar | Ctrl+B opens or closes a second panel. Alt+E shows the files |
@@ -30,7 +34,7 @@ Typing works the way you expect: arrow keys, Shift to select, Ctrl+C, X and V, C
 | Ctrl+Shift+`, new terminal | `:term` opens a shell in a tab. Ctrl+Space leaves a terminal tab, and goes back in |
 | Ctrl+Shift+G, source control | Alt+G, or `:git` |
 | Workspaces with several folders | Projects: Alt+Shift+P and Alt+Shift+F, or `:project new NAME`, `:dir add PATH`. Alt+P and Alt+D switch |
-| Run button, tasks | Alt+R, or `:play`, runs the directory's project |
+| Run button, tasks | Alt+R, the ▶ Run button, or `:play` opens Run: what the directory's project runs, started and watched, with each one's log |
 | Extensions | None yet. Plugins are planned |
 | Settings UI, settings.json | `:config` opens `config.toml`. `:config keys` opens `keys.toml` |
 

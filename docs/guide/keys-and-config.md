@@ -12,7 +12,8 @@ The keys come in families, so that most can be guessed: **Ctrl+Space** goes in a
 |---|---|---|
 | Menus | Alt+M or F10 | `:menu` |
 | Settings | Alt+S | `:settings` |
-| Shortcuts, which can also change them | Alt+K or F1 | `:shortcuts` |
+| Command palette: find and run any command, and see its key | F1 | |
+| Shortcuts, which can also change them | Alt+K | `:shortcuts` |
 | Command bar | Alt+X | `:` in a panel |
 | Switch project | Alt+P | `:project` |
 | Switch directory | Alt+D | `:dir` |
@@ -32,7 +33,8 @@ The keys come in families, so that most can be guessed: **Ctrl+Space** goes in a
 | Search this directory | Alt+F | `:search` |
 | Show Git | Alt+G | `:git` |
 | Open a file by name | Ctrl+P | |
-| Run the directory's project | Alt+R | `:play`, `:p` |
+| Run this folder, and see what's running | Alt+R | `:play`, `:p` |
+| Usage and statistics of the AI tools | Alt+U | `:usage` |
 | Word wrap | Alt+Z | `:wrap` |
 | Quit | Ctrl+Q | `:q` |
 | Leave a tab for the file tree, and go back in | Ctrl+Space | |
@@ -50,6 +52,14 @@ The keys come in families, so that most can be guessed: **Ctrl+Space** goes in a
 | New AI session | N |
 | Take a session off the list | Delete |
 
+## In Orchestrator's sidebar
+
+| Action | Key |
+|---|---|
+| Threads, or Pipelines | `[` or `]`, or a click on the tab |
+| Show a pipeline's agent in Threads, or take it back | `t` |
+| Go to a thread, or to a pipeline's step or agent | Enter |
+
 ## In a file
 
 | Action | Key |
@@ -66,6 +76,8 @@ The keys come in families, so that most can be guessed: **Ctrl+Space** goes in a
 | Find | Ctrl+F (`:find`) |
 | Replace | Ctrl+R (`:replace`). Enter replaces, Alt+A replaces all |
 | Definition, rename, format | F12, F2, F3 (`:definition`, `:rename`, `:format`) |
+| Next and previous problem | F8, Shift+F8 |
+| Docs and problems at the cursor | Alt+I, or Ctrl+K then I |
 | Command bar | Esc, then `:` |
 
 Other views: in AI sessions, Enter resumes, N starts, R renames. In Git, S stages, U unstages, C commits, P pushes, L pulls, F fetches, B switches branch, N makes a branch, M merges, X aborts a merge, O opens the file, Enter opens a diff or commit. In Search, Tab moves between Find and With, Enter opens a result, and Enter in With shows every change before making it.
@@ -81,10 +93,14 @@ Other views: in AI sessions, Enter resumes, N starts, R renames. In Git, S stage
 | `:dir`, `:dir open`, `:dir add PATH`, `:dir remove` | Switch, browse to any folder, add to the project, or remove from it |
 | `:term`, `:term COMMAND` | Open a shell, or run a command, in a new tab |
 | `:session`, `:session hidden` | Start an AI session or shell, or bring back a hidden one |
-| `:play`, `:p`, `:play COMMAND` | Run the project. With a command, set and remember it |
+| `:play`, `:p` | Open Run, and start what's ticked in the folder |
+| `:play COMMAND` | Set and remember a command for the folder, and run it |
+| `:play NAME`, `:play all` | Start one service by name, or everything ticked in the project's folders |
+| `:play stop`, `:play restart`, with or without a `NAME` | Stop or restart what's running, in the project or by name |
 | `:split`, `:split down` | Split beside or below |
 | `:find`, `:replace`, `:selectall` | Find, replace, a cursor on every match |
 | `:search`, `:git` | Show those views |
+| `:usage` | The Usage page: what the AI tools were used for |
 | `:push`, `:pull`, `:fetch` | Git, as named |
 | `:repo create` | Create a GitHub repository through `gh`, after showing the command |
 | `:definition`, `:rename`, `:format` | Language server actions |
@@ -102,6 +118,8 @@ Other views: in AI sessions, Enter resumes, N starts, R renames. In Git, S stage
 
 `:config` creates `config.toml` with the defaults and their explanations the first time, and saving applies it straight away. A setting that can't be used is reported and the rest keep working.
 
+The threads, the pipelines and the usage log are in the state folder, `state/` inside the cache folder (`~/.cache/lazycode/` on Linux, `~/Library/Caches/lazycode/` on macOS, `%LocalAppData%\lazycode\` on Windows). The commands Run starts are remembered in `directories.toml`, in the config folder.
+
 ## config.toml
 
 ```toml
@@ -112,9 +130,9 @@ auto_save = false   # Save a second after typing stops.
 tab_size = 4        # 1 to 16
 
 [ui]
-theme = "dark"      # Or use :theme, which previews them. dark, light, gruvbox-dark, gruvbox-light,
-                    # dracula, one-dark, nord, tokyo-night, catppuccin-mocha, solarized-dark,
-                    # solarized-light, monokai
+theme = "catppuccin-mocha"  # Or use :theme, which previews them. catppuccin-mocha, dark, light,
+                            # gruvbox-dark, gruvbox-light, dracula, one-dark, nord, tokyo-night,
+                            # solarized-dark, solarized-light, monokai
 icons = "basic"     # basic works in any font. nerd adds file-type icons, and needs a Nerd Font.
 sidebar = "left"    # left or right
 
@@ -128,12 +146,14 @@ scrollback = 1000   # Lines per terminal tab, 1 to 10000. About 36 MB per 1,000 
 
 [sessions]
 sleep_after_minutes = 30   # An idle AI session stops to free memory. 0 turns this off.
+agent_memory_mb = 0        # Most a pipeline agent and what it runs can use, in MB. 0 is half of
+                           # the memory, -1 no cap. Past it, what it runs is stopped, not LazyCode.
 
 [updates]
 check = true   # Look on GitHub for a new version, at most once a day.
 ```
 
-To add an AI tool, or change a default one (Claude Code, OpenCode and Codex are built in), use a `[[harness]]` table. `{id}` is the session ID and `{id_hex}` is the same without dashes. The resume fields are optional; without them, selecting a stopped session starts a new one.
+To add an AI tool, or change a default one (Claude Code, OpenCode and Codex are built in, and a default you change keeps its pipeline settings), use a `[[harness]]` table. `{id}` is the session ID and `{id_hex}` is the same without dashes. `{tool_id}` is the tool's own session ID, for a tool that makes its own, such as OpenCode: LazyCode learns it once the tool has made one, and until then it's empty, so use it in the resume fields only. The resume fields are optional; without them, selecting a stopped session starts a new one.
 
 ```toml
 [[harness]]
@@ -141,6 +161,22 @@ name = "Claude Code"
 command = "claude"
 start_args = ["--session-id", "{id}"]
 resume_args = ["--resume", "{id}"]
+```
+
+Any tool can also be a pipeline's agent, by saying how to run it once per message without its screen. Gemini CLI, Qwen Code, Cursor Agent, Copilot CLI, Aider, Amp, Goose and Crush are known, and offered once they're installed; for anything else:
+
+```toml
+[[harness]]
+name = "My agent"
+command = "my-agent"
+format = "text"                        # "text": what it prints is the answer. "gemini": Gemini CLI's stream-json.
+headless_args = ["{options}", "--print", "{prompt}"]   # {options}: where the arguments below go.
+model_args = ["--model", "{model}"]    # Used when an agent picks a model.
+effort_args = ["--effort", "{effort}"]
+resume_headless_args = ["--resume", "{session}"]  # From the second message, with the tool's own session ID.
+models = ["fast-1", "smart-2"]         # Offered in the agent's Model menu.
+efforts = ["low", "high"]
+perm_args = { ask = ["--safe"], critical = ["--auto-edit"], all = ["--yolo"] }  # For the pipeline's Permission.
 ```
 
 ## keys.toml
@@ -163,7 +199,7 @@ Key names are lower case, joined with `+`: `ctrl+`, `alt+`, `shift+`, then the k
 | Files and find | `file.save`, `file.open_by_name`, `find.open`, `find.replace` |
 | Language servers | `lsp.definition`, `lsp.rename`, `lsp.format` |
 | Tabs and splits | `tab.previous`, `.next`, `.close`, `.enter`, `split.right`, `split.next` |
-| Running and sessions | `run.play`, `ai.mode`, `view.sessions`, `view.files`, `view.search`, `view.git`, `session.new`, `session.hide` |
+| Running and sessions | `run.play`, `app.usage`, `ai.mode`, `view.sessions`, `view.files`, `view.search`, `view.git`, `session.new`, `session.hide`, `session.show`, `sidebar.tab` |
 | Panels and tree | `panel.toggle_second`, `view.move`, `tree.up`, `.down`, `.open`, `.close`, `.select`, `.refresh` |
 | Switching | `project.switch`, `directory.switch`, `command.open` |
 

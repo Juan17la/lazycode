@@ -29,6 +29,11 @@ command = "rust-analyzer"
 args = []
 markers = ["Cargo.toml"]
 
+[server.settings]           # Optional: what the server asks for (workspace/configuration).
+rust-analyzer = { checkOnSave = true }
+
+[server.init_options]       # Optional: sent with initialize.
+
 [[highlight]]               # Optional, as many as 64. The leftmost match wins.
 class = "keyword"
 pattern = '\b(fn|let|match)\b'
