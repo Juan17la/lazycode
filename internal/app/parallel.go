@@ -39,7 +39,11 @@ func (a *app) thread() *sessionEntry {
 // chooseWorktreeTool asks which tool to start in a new worktree of the active folder's repository.
 func (a *app) chooseWorktreeTool() {
 	dir := a.dirPath()
-	tools := session.Merge(a.cfg.Harness)
+	tools := a.tools()
+	if len(tools) == 0 {
+		a.message = "No AI tools found on this machine: install Claude Code, Codex, OpenCode or Gemini CLI, or add one in the config."
+		return
+	}
 	s := &switcher{title: "Start in a new worktree"}
 	for _, h := range tools {
 		s.labels = append(s.labels, h.Name)

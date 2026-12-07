@@ -36,7 +36,10 @@ type Config struct {
 		Scrollback int `toml:"scrollback"`
 	} `toml:"terminal"`
 	Sessions struct {
-		SleepAfterMinutes int `toml:"sleep_after_minutes"`
+		SleepAfterMinutes int    `toml:"sleep_after_minutes"`
+		AskBefore         string `toml:"ask_before"` // "risky" or "all": which of an AI thread's commands ask first.
+		// AgentMemoryMB caps each pipeline agent with what it runs: 0 is half of the machine's memory, -1 no cap.
+		AgentMemoryMB int `toml:"agent_memory_mb"`
 	} `toml:"sessions"`
 	Updates struct {
 		Check bool `toml:"check"` // Q-79.
@@ -62,6 +65,7 @@ func Default() Config {
 	c.UI.TextStyle = "rich"
 	c.Terminal.Scrollback = 1000
 	c.Sessions.SleepAfterMinutes = 30 // Q-77.
+	c.Sessions.AskBefore = "risky"
 	c.Updates.Check = true
 	return c
 }
@@ -76,8 +80,9 @@ tab_size = 4
 word_wrap = false   # Long lines continue on the next row. Alt+Z or :wrap.
 
 [ui]
-theme = "dark"      # Or use :theme. dark, light, gruvbox-dark, gruvbox-light, dracula, one-dark,
-                    # nord, tokyo-night, catppuccin-mocha, solarized-dark, solarized-light, monokai
+theme = "catppuccin-mocha"  # Or use :theme. catppuccin-mocha, dark, light, gruvbox-dark,
+                            # gruvbox-light, dracula, one-dark, nord, tokyo-night,
+                            # solarized-dark, solarized-light, monokai
 icons = "basic"     # basic works in any font. nerd needs a Nerd Font: nerdfonts.com
 sidebar = "left"    # left or right
 text_style = "rich" # rich uses bold and italics. plain doesn't, for fonts that draw them badly.
@@ -92,26 +97,44 @@ scrollback = 1000   # Lines kept per terminal tab. Each 1,000 lines cost about 3
 
 [sessions]
 sleep_after_minutes = 30   # An idle AI session stops to free its memory. 0 turns this off.
+agent_memory_mb = 0        # Most a pipeline agent and what it runs can use, in MB. 0 is half of
+                           # the memory, -1 no cap. Past it, what it runs is stopped, not LazyCode.
+ask_before = "risky"       # risky: reading, editing in the folder, building and testing run without
+                           # asking. all: every command an AI thread runs asks first.
 
 [updates]
 check = true   # Look on GitHub for a new version, at most once a day.
 
 # Add an AI tool, or change a default one by using its name. The resume fields are
 # optional. Without them, selecting a stopped session starts a new one. {id} is a session
-# ID, and {id_hex} is the same without dashes.
+# ID, and {id_hex} is the same without dashes. A tool that makes its own IDs (OpenCode) has
+# resume_args = [..., "{tool_id}"]: LazyCode learns the ID after it starts.
 #
 # [[harness]]
 # name = "Claude Code"
 # command = "claude"
 # start_args = ["--session-id", "{id}"]
 # resume_args = ["--resume", "{id}"]
+#
+# Any other tool can be a pipeline's agent by saying how to run it without its screen.
+# format is "text" (what it prints is the answer) or "gemini" (Gemini CLI's stream-json).
+# {options} is where the model, resume and permission arguments go.
+#
+# [[harness]]
+# name = "My agent"
+# command = "my-agent"
+# format = "text"
+# headless_args = ["{options}", "--print", "{prompt}"]
+# model_args = ["--model", "{model}"]
+# models = ["fast-1", "smart-2"]
+# perm_args = { ask = ["--safe"], critical = ["--auto-edit"], all = ["--yolo"] }
 `
 
 // DefaultTheme is used until the user chooses.
-const DefaultTheme = "dark"
+const DefaultTheme = "catppuccin-mocha"
 
 // Themes lists the built-in themes, in the order :theme shows them.
-var Themes = []string{"dark", "light", "gruvbox-dark", "gruvbox-light", "dracula", "one-dark", "nord", "tokyo-night", "catppuccin-mocha", "solarized-dark", "solarized-light", "monokai"}
+var Themes = []string{"catppuccin-mocha", "dark", "light", "gruvbox-dark", "gruvbox-light", "dracula", "one-dark", "nord", "tokyo-night", "solarized-dark", "solarized-light", "monokai"}
 
 // ColorKeys are what [ui.colors] can change.
 var ColorKeys = []string{"bg", "panel", "bar", "selection", "fg", "muted", "comment", "accent", "red", "green", "yellow", "blue", "purple", "cyan", "orange"}
@@ -174,7 +197,7 @@ func SetValue(path, table, key, value string) error {
 // FirstConfig is the Template with the choices made in onboarding.
 func FirstConfig(theme string, autoSave bool) string {
 	return strings.NewReplacer(
-		`theme = "dark"`, fmt.Sprintf("theme = %q", theme),
+		`theme = "`+DefaultTheme+`"`, fmt.Sprintf("theme = %q", theme),
 		"auto_save = false", fmt.Sprintf("auto_save = %t", autoSave),
 	).Replace(Template)
 }
@@ -239,9 +262,29 @@ func Load(path string) (Config, error) {
 	if c.Sessions.SleepAfterMinutes < 0 {
 		problems = append(problems, "sleep_after_minutes can't be negative")
 	}
+	if c.Sessions.AgentMemoryMB < -1 {
+		problems = append(problems, "agent_memory_mb must be -1 (no cap), 0 (half of the memory) or a number of MB")
+	}
+	if c.Sessions.AskBefore != "risky" && c.Sessions.AskBefore != "all" {
+		problems = append(problems, `ask_before must be "risky" or "all"`)
+	}
 	for i, h := range c.Harness {
 		if h.Name == "" || h.Command == "" {
 			problems = append(problems, fmt.Sprintf("harness %d needs a name and a command", i+1))
+		}
+		switch h.Format {
+		case "", "claude", "codex", "opencode":
+		case "gemini", "text":
+			if !slices.ContainsFunc(h.HeadlessArgs, func(a string) bool { return strings.Contains(a, "{prompt}") }) {
+				problems = append(problems, fmt.Sprintf("harness %q: headless_args needs {prompt}", h.Name))
+			}
+		default:
+			problems = append(problems, fmt.Sprintf(`harness %q: format must be "claude", "codex", "opencode", "gemini" or "text"`, h.Name))
+		}
+		for level := range h.PermArgs {
+			if level != "ask" && level != "critical" && level != "all" {
+				problems = append(problems, fmt.Sprintf(`harness %q: perm_args takes "ask", "critical" and "all"`, h.Name))
+			}
 		}
 	}
 	if len(problems) > 0 {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Juan17la/lazycode/internal/project"
+	"github.com/Juan17la/lazycode/internal/session"
 	"github.com/gdamore/tcell/v2"
 	"github.com/mattn/go-runewidth"
 )
@@ -16,11 +17,23 @@ import (
 // on the side Files is on. AI tabs live in each folder's ai pane, which only Orchestrator shows, and
 // each mode keeps its own focus, so going back and forth puts you where you were.
 
+// orchPlace is what Orchestrator showed when it was left, so coming back puts you where you were. Code
+// can change sessions.cur in the meantime (a terminal opened there is shown as a thread), so it's kept here.
+type orchPlace struct {
+	saved      bool // Orchestrator has been left in this run.
+	pipe       bool // The pipeline was shown.
+	cur        *sessionEntry
+	past       *session.Past
+	tabFocused bool
+	inDrawer   bool
+}
+
 // toggleAIMode is Alt+A and the mode menu.
 func (a *app) toggleAIMode() { a.setOrchestrator(!a.aiMode) }
 
 // enterOrchestrator switches to Orchestrator, leaving what it shows as it is.
 func (a *app) enterOrchestrator() {
+	a.closePage()
 	if a.aiMode {
 		return
 	}
@@ -30,12 +43,16 @@ func (a *app) enterOrchestrator() {
 	a.loadHistory(false)
 }
 
-// setOrchestrator switches modes. Coming in goes back to the session used last, in its own project.
+// setOrchestrator switches modes. Coming in goes back to what was shown when it was left. The first time,
+// it goes to the session used last, in its own project.
 func (a *app) setOrchestrator(on bool) {
+	a.closePage()
 	switch {
 	case on == a.aiMode:
 		return
 	case !on:
+		s := &a.sessions
+		s.place = orchPlace{saved: true, pipe: a.pipeOn(), cur: s.cur, past: s.past, tabFocused: a.tabFocused, inDrawer: s.inDrawer}
 		a.closeFind()
 		a.aiMode = false
 		for _, st := range a.dirs {
@@ -50,16 +67,19 @@ func (a *app) setOrchestrator(on bool) {
 		return
 	}
 	a.enterOrchestrator()
+	if a.backTo() {
+		return
+	}
 	e := a.sessions.cur
 	if e == nil || !slices.Contains(a.sessions.entries, e) || e.Hidden {
 		e = nil
 		for _, one := range a.sessions.entries {
-			if !one.Hidden && (e == nil || one.Used.After(e.Used)) {
+			if one.listed() && (e == nil || one.Used.After(e.Used)) {
 				e = one
 			}
 		}
 	}
-	a.sessions.cur = e
+	a.sessions.cur, a.sessions.past = e, nil
 	if e == nil {
 		a.selectASession()
 		return
@@ -68,6 +88,44 @@ func (a *app) setOrchestrator(on bool) {
 	if e.awake() {
 		a.openEntry(e)
 	}
+}
+
+// backTo shows what Orchestrator showed when it was left, if that's still there, and reports whether it
+// did. A sleeping thread is only shown, and an awake one is opened as it's opened from the list.
+func (a *app) backTo() bool {
+	s := &a.sessions
+	p := s.place
+	switch {
+	case !p.saved:
+		return false
+	case p.pipe:
+		if a.pipe == nil {
+			return false
+		}
+		s.cur, s.past = nil, nil
+	case p.cur != nil:
+		if !slices.Contains(s.entries, p.cur) || p.cur.Hidden {
+			return false
+		}
+		s.cur, s.past = p.cur, nil
+		a.selectEntry(p.cur)
+		if p.cur.awake() {
+			a.openEntry(p.cur)
+		}
+	case p.past != nil:
+		i := slices.IndexFunc(s.history, func(h session.Past) bool { return h.Harness == p.past.Harness && h.ID == p.past.ID })
+		if i < 0 {
+			return false
+		}
+		a.showPast(&s.history[i])
+		if s.past != &s.history[i] { // It couldn't be read.
+			return false
+		}
+	default: // Nothing was shown.
+		s.cur, s.past = nil, nil
+	}
+	a.tabFocused, s.inDrawer = p.tabFocused, p.inDrawer
+	return true
 }
 
 // aiSync keeps AI mode and the focused tab in step. A session that gets focus is the one shown, and a
@@ -147,7 +205,7 @@ func (a *app) doInAIMode(action string) bool {
 // shown: Enter resumes it.
 func (a *app) stepSession(delta int) {
 	var list []*sessionEntry
-	for _, row := range a.aiRows() {
+	for _, row := range a.threadRowsAll() {
 		if row.e != nil {
 			list = append(list, row.e)
 		}
@@ -270,6 +328,7 @@ func (a *app) threadButtons(open bool) []headerButton {
 	buttons := []headerButton{
 		{" ✚ New thread ", " ✚ ", a.th.accent, a.openSessionPicker},
 		{" ⛓ Pipeline ", " ⛓ ", a.th.icon["cyan"], a.showPipeline},
+		{" ▤ Usage ", " ▤ ", a.th.icon["purple"], a.toggleUsage},
 	}
 	if open {
 		buttons = append(buttons, headerButton{" × Close ", " × ", a.th.muted, a.closeThread})
@@ -351,46 +410,36 @@ func (a *app) putRight(y, minX, maxX int, text string, style tcell.Style) {
 	}
 }
 
-// drawSidebarFrame is Orchestrator's sidebar: its title and how many threads there are, the threads,
-// and at the foot the folder the threads start in and today's date.
+// drawSidebarFrame is Orchestrator's sidebar: its two tabs, Threads and Pipelines, the actions, the
+// tab's rows, and at the foot the folder the threads start in and today's date.
 func (a *app) drawSidebarFrame(r rect, style tcell.Style) {
 	maxX := r.x + r.w
-	threads := 0
-	for _, e := range a.sessions.entries {
-		if !e.isShell && !e.Hidden {
-			threads++
-		}
-	}
-	x := a.put(r.x+1, r.y, maxX, a.viewIcon(viewAI)+" Threads", a.th.icon[viewColour[viewAI]].Bold(true))
-	if threads > 0 {
-		a.putRight(r.y, x+1, maxX-1, fmt.Sprint(threads), a.th.muted)
-	}
+	a.sidebarTabs(r)
 	a.fillBorder(rect{r.x, r.y + 1, r.w, 1}, style)
 	list := rect{r.x + 1, r.y + 1, r.w - 2, r.h - 1}
-	if r.h >= 8 { // The actions, and the pipeline's state while there's one, over the threads.
+	if r.h >= 8 { // The actions, over the rows.
 		y := r.y + 2
-		buttons := []headerButton{
-			{"✚ New", "", a.th.accent, a.openSessionPicker},
-			{"⛓ Pipeline", "", a.th.icon["cyan"], a.showPipeline},
+		buttons := []headerButton{{"✚ New", "", a.th.accent, a.openSessionPicker}}
+		if a.sessions.tab == tabPipelines {
+			buttons[0] = headerButton{either(r.w >= 30, "✚ New pipeline", "✚ Pipeline"), "", a.th.icon["cyan"], a.newPipeline}
 		}
 		if a.sessions.cur != nil || a.pipeOn() {
 			buttons = append(buttons, headerButton{"× Close", "", a.th.muted, func() { a.doInAIMode("tab.close") }})
 		}
+		buttons = append(buttons, headerButton{"▤ Usage", "▤", a.th.icon["purple"], a.toggleUsage})
 		x := r.x + 2
 		for _, b := range buttons {
-			w := runewidth.StringWidth(b.label)
+			label := b.label
+			if w := runewidth.StringWidth(label); x+w > maxX-1 && b.short != "" {
+				label = b.short // Just the icon, where the name doesn't fit.
+			}
+			w := runewidth.StringWidth(label)
 			if x+w > maxX-1 {
 				break
 			}
-			a.put(x, y, x+w, b.label, b.style.Bold(true))
+			a.put(x, y, x+w, label, b.style.Bold(true))
 			a.hits = append(a.hits, hit{area: rect{x - 1, y, w + 2, 1}, click: func(int, int, tcell.ModMask) { b.run() }})
 			x += w + 3
-		}
-		if a.pipe != nil {
-			y++
-			text, st := a.pipeStatus()
-			a.put(r.x+2, y, maxX-1, runewidth.Truncate("⛓ "+text, r.w-3, "…"), st)
-			a.hits = append(a.hits, hit{area: rect{r.x, y, r.w, 1}, click: func(int, int, tcell.ModMask) { a.showPipeline() }})
 		}
 		list.y, list.h = y, list.h-(y-r.y-1)
 	}

@@ -444,7 +444,7 @@ func (a *app) removeTab(st *dirState, p *pane, it *tabItem) {
 	if lastView {
 		delete(a.marks, it.ed.File)
 	}
-	a.tabClosed(st, it)
+	a.tabClosed(it)
 	p.tabs = slices.Delete(p.tabs, i, i+1) // Clears the old slot, so the tab can be freed.
 	p.spans = nil                          // A hidden or empty pane isn't drawn again to clear them.
 	p.cur = max(0, min(p.cur, len(p.tabs)-1))

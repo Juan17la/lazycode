@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,7 @@ type sessionEntry struct {
 	isShell     bool
 	tab         *tabItem  // Nil while it's sleeping, or shown as a chat.
 	chat        *chat     // A native thread's, while it runs (O3).
+	lean        []string  // A pipeline agent's arguments that keep its context small, if any.
 	drawer      *term.Tab // The thread's terminal, in a drawer (O5).
 	drawerOn    bool
 	drawerW     int
@@ -47,16 +49,23 @@ type sessionEntry struct {
 	ignoreUntil time.Time
 	cpu         time.Duration // The last CPU sample, for sleeping.
 	cpuAt       time.Time     // When it was taken, or zero if there's none.
+	// Learning the tool's own session ID (learnid.go): since when, when to try next, and the output last tried for.
+	learnFrom, learnAt, learnSeen time.Time
+	learnGap                      time.Duration
 }
 
 // sessionList is the AI sessions view's state. The tests replace its functions, so that they don't
 // show real notifications or wait for real CPU use.
 type sessionList struct {
-	entries []*sessionEntry
-	sel     int             // A row of aiRows.
-	folded  map[string]bool // Folded groups in the tree, by row key.
-	cur     *sessionEntry   // The one AI mode shows, and comes back to.
-	path    string
+	entries  []*sessionEntry
+	sel      int // A row of aiRows.
+	tab      int // The sidebar's tab, Threads or Pipelines, and where each had its selection.
+	tabSel   [2]int
+	paused   []pausedPipe // The paused pipelines saved, as last read.
+	pausedAt time.Time
+	folded   map[string]bool // Folded groups in the tree, by row key.
+	cur      *sessionEntry   // The one AI mode shows, and comes back to.
+	path     string
 	// History (O2): past sessions, and the one shown read only in the main area instead of cur.
 	history     []session.Past
 	histReading bool
@@ -64,7 +73,9 @@ type sessionList struct {
 	past        *session.Past
 	pastChat    *chat // past's turns, laid out as a chat.
 	scroll      int
-	inDrawer    bool // The shown thread's drawer has the keys, not its chat or tool.
+	inDrawer    bool      // The shown thread's drawer has the keys, not its chat or tool.
+	place       orchPlace // What Orchestrator showed when it was left (aimode.go).
+	learning    bool      // A tool is being asked for its session IDs.
 	send        func(title, body string)
 	cpuOf       func(pid int) (time.Duration, error)
 }
@@ -81,6 +92,9 @@ func (a *app) loadSessions() {
 		a.message = err.Error() // Losing this only loses the list (doc 08).
 	}
 	for _, one := range saved {
+		if strings.HasPrefix(one.Name, "Pipeline ") && one.Approve == permCustom && one.Pipeline == "" {
+			one.Pipeline, one.PipeTitle = "old", "Earlier pipelines" // Agents saved before they were tagged.
+		}
 		s.entries = append(s.entries, &sessionEntry{Session: one})
 	}
 }
@@ -102,7 +116,7 @@ func (a *app) saveSessions() {
 }
 
 func (a *app) harness(name string) (session.Harness, bool) {
-	all := session.Merge(a.cfg.Harness)
+	all := a.allTools()
 	i := slices.IndexFunc(all, func(h session.Harness) bool { return h.Name == name })
 	if i < 0 {
 		return session.Harness{}, false
@@ -119,11 +133,13 @@ type aiRow struct {
 	past   *session.Past // A History row.
 	change *changedFile  // A Changes row (O4).
 	todo   *todo         // A Todo row.
+	pipe   *pipeRef      // A row of the current pipeline, in the Pipelines tab.
+	paused *pausedPipe   // A paused pipeline saved for another folder.
 }
 
-// aiRows is the AI tree: every project's sessions, not shells, which stay in Code, under the folder each tool was opened in, newest
+// threadRowsAll is the Threads tab's tree: every project's sessions, not shells, which stay in Code, under the folder each tool was opened in, newest
 // first. Hidden ones stay saved, but aren't shown. A folder in no project goes under Other folders.
-func (a *app) aiRows() []aiRow {
+func (a *app) threadRowsAll() []aiRow {
 	type group struct {
 		name string
 		dirs []string
@@ -135,7 +151,7 @@ func (a *app) aiRows() []aiRow {
 		g := &group{name: p.Name, of: map[string][]*sessionEntry{}}
 		for _, dir := range p.Dirs {
 			for _, e := range a.sessions.entries {
-				if !e.Hidden && !e.isShell && !placed[e] && inDir(dir, e.home()) {
+				if e.listed() && !placed[e] && inDir(dir, e.home()) {
 					placed[e] = true
 					g.of[dir] = append(g.of[dir], e)
 				}
@@ -148,7 +164,7 @@ func (a *app) aiRows() []aiRow {
 	}
 	other := &group{name: "Other folders", of: map[string][]*sessionEntry{}}
 	for _, e := range a.sessions.entries {
-		if !e.Hidden && !e.isShell && !placed[e] {
+		if e.listed() && !placed[e] {
 			if len(other.of[e.home()]) == 0 {
 				other.dirs = append(other.dirs, e.home())
 			}
@@ -205,6 +221,7 @@ func (a *app) selected(rows []aiRow) (aiRow, bool) {
 
 // selectEntry moves the tree's selection to a session, unfolding the tree if it's folded away.
 func (a *app) selectEntry(e *sessionEntry) {
+	a.pickTab(e)
 	for range 2 {
 		if i := slices.IndexFunc(a.aiRows(), func(r aiRow) bool { return r.e == e }); i >= 0 {
 			a.sessions.sel = i
@@ -217,7 +234,7 @@ func (a *app) selectEntry(e *sessionEntry) {
 // selectASession moves the tree's selection off a heading, to the shown session or else the first.
 func (a *app) selectASession() {
 	rows := a.aiRows()
-	if row, ok := a.selected(rows); !ok || row.e != nil {
+	if row, ok := a.selected(rows); !ok || row.e != nil || a.sessions.tab != tabThreads {
 		return
 	}
 	if e := a.sessions.cur; e != nil && slices.ContainsFunc(rows, func(r aiRow) bool { return r.e == e }) {
@@ -323,16 +340,78 @@ func (a *app) openHiddenPicker() {
 	a.switcher = s
 }
 
+// allTools are every AI tool LazyCode knows, the built-in ones and the config's, each with its command
+// found on this machine: on the PATH, or where installers put them when the PATH doesn't say.
+func (a *app) allTools() []session.Harness {
+	all := session.Merge(a.cfg.Harness)
+	for i := range all {
+		if path := findTool(all[i].Command); path != "" {
+			all[i].Command = path
+		}
+	}
+	return all
+}
+
+// tools are the AI tools to offer: only the ones installed on this machine.
+func (a *app) tools() []session.Harness {
+	return slices.DeleteFunc(a.allTools(), func(h session.Harness) bool {
+		_, err := exec.LookPath(h.Command)
+		return err != nil
+	})
+}
+
+// toolDirs are where AI tools' installers put them, for a PATH that doesn't have them, such as when
+// LazyCode is started from a desktop launcher rather than a shell.
+func toolDirs() []string {
+	home, _ := os.UserHomeDir() //nolint:errcheck // No home, only the system's folders.
+	dirs := []string{"/usr/local/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin"}
+	if home != "" {
+		for _, d := range []string{".local/bin", ".claude/local", ".opencode/bin", ".bun/bin", ".npm-global/bin", ".npm/bin", ".yarn/bin",
+			".volta/bin", ".deno/bin", ".cargo/bin", "go/bin", ".amp/bin", ".goose/bin", "bin", "AppData/Roaming/npm"} {
+			dirs = append(dirs, filepath.Join(home, d))
+		}
+		nvm, _ := filepath.Glob(filepath.Join(home, ".nvm", "versions", "node", "*", "bin")) //nolint:errcheck // A bad pattern can't happen.
+		dirs = append(dirs, nvm...)
+	}
+	return dirs
+}
+
+// findTool is the full path of a command: from the PATH, or one of toolDirs. "" when it isn't installed.
+func findTool(command string) string {
+	if command == "" {
+		return ""
+	}
+	if path, err := exec.LookPath(command); err == nil {
+		return path
+	}
+	if strings.ContainsRune(command, filepath.Separator) {
+		return ""
+	}
+	names := []string{command}
+	if runtime.GOOS == "windows" {
+		names = append(names, command+".exe", command+".cmd")
+	}
+	for _, dir := range toolDirs() {
+		for _, name := range names {
+			path := filepath.Join(dir, name)
+			if info, err := os.Stat(path); err == nil && !info.IsDir() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0) {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
 // openSessionPicker asks which tool to start (doc 10).
 func (a *app) openSessionPicker() {
-	tools := session.Merge(a.cfg.Harness)
+	tools := a.tools()
+	if len(tools) == 0 {
+		a.message = "No AI tools found on this machine: install Claude Code, Codex, OpenCode or Gemini CLI, or add one in the config."
+		return
+	}
 	s := &switcher{title: "Start a session"}
 	for _, h := range tools {
-		label := h.Name
-		if _, err := exec.LookPath(h.Command); err != nil {
-			label += "  (not installed)"
-		}
-		s.labels = append(s.labels, label)
+		s.labels = append(s.labels, h.Name)
 	}
 	s.pick = func(i int) { a.startSession(tools[i]) }
 	a.switcher = s
@@ -350,7 +429,7 @@ func (a *app) nextName(tool string) string {
 	}
 }
 
-// startThread runs a new thread: as a chat where it can be one, or in the tool's screen.
+// startThread runs a new thread: as a chat for a pipeline's agent, or else in the tool's screen.
 func (a *app) startThread(e *sessionEntry, h session.Harness) bool {
 	if a.native(e) {
 		if _, err := exec.LookPath(h.Command); err != nil {
@@ -359,7 +438,7 @@ func (a *app) startThread(e *sessionEntry, h session.Harness) bool {
 		}
 		return a.startChat(e, h, "")
 	}
-	return a.launch(e, h, h.Args(e.ID, false), false)
+	return a.launch(e, h, h.ArgsTool(e.ID, e.toolID(h), false), false)
 }
 
 // launch runs the tool with args and gives the entry its tab. It reports whether that worked.
@@ -387,6 +466,7 @@ func (a *app) launch(e *sessionEntry, h session.Harness, args []string, resume b
 	if resume {
 		e.resumedAt = time.Now()
 	}
+	a.beginLearn(e, h)
 	return true
 }
 
@@ -394,6 +474,9 @@ func (a *app) launch(e *sessionEntry, h session.Harness, args []string, resume b
 // switches there first (doc 10).
 func (a *app) openEntry(e *sessionEntry) {
 	a.enterOrchestrator()
+	if e.Pipeline == "" {
+		a.setTab(tabThreads)
+	}
 	if !inDir(a.dirPath(), e.home()) {
 		a.moveToPath(e.home())
 	}
@@ -428,8 +511,8 @@ func (a *app) openEntry(e *sessionEntry) {
 		a.saveSessions()
 		return
 	}
-	resume := e.resumes(h) // Without resume fields it starts afresh (Q-59).
-	a.launch(e, h, h.Args(e.ID, resume), resume)
+	resume := e.resumes(h) // Without resume fields, or a session the tool never saved, it starts afresh (Q-59).
+	a.launch(e, h, h.ArgsTool(e.ID, e.toolID(h), resume), resume)
 }
 
 func (a *app) findTab(it *tabItem) (*dirState, *pane) {
@@ -444,10 +527,7 @@ func (a *app) findTab(it *tabItem) (*dirState, *pane) {
 }
 
 // tabClosed runs as any tab closes. A closed AI session can come back. A shell can't.
-func (a *app) tabClosed(st *dirState, it *tabItem) {
-	if st.play == it {
-		st.play = nil
-	}
+func (a *app) tabClosed(it *tabItem) {
 	e := it.sess
 	if e == nil {
 		return
@@ -467,7 +547,14 @@ func (a *app) doInSessionsView(action string) bool {
 	rows := a.aiRows()
 	s := &a.sessions
 	row, ok := a.selected(rows)
+	if s.tab == tabPipelines && a.doInPipelines(action, rows, row, ok) {
+		return true
+	}
 	switch action {
+	case "sidebar.tab":
+		a.setTab(1 - s.tab)
+	case "session.show":
+		a.toggleShown(row, ok)
 	case "tree.up":
 		s.sel = max(0, s.sel-1)
 	case "tree.down":
@@ -485,7 +572,7 @@ func (a *app) doInSessionsView(action string) bool {
 			a.openDiff(row.change)
 		case row.todo != nil:
 		default:
-			a.fold(row.key, !s.folded[row.key])
+			a.fold(row.key, !a.isFolded(row.key))
 		}
 	case "tree.open":
 		if ok && row.e == nil {
@@ -573,6 +660,11 @@ func (a *app) renameInPanel() bool {
 // chat is still in the tool.
 func (a *app) hideEntry(e *sessionEntry) {
 	s := &a.sessions
+	if a.inRunningPipe(e) {
+		a.message = e.Name + " is working for the running pipeline: stop it first (x on its page)."
+		return
+	}
+	a.pipeForget(e)
 	if e.Past {
 		e.Hidden = true
 	} else {
@@ -616,10 +708,11 @@ func (a *app) drawSessions(r rect) {
 	s := &a.sessions
 	a.selected(list)
 	if len(list) == 0 {
-		a.put(r.x+1, y0, maxX, "No threads yet", a.th.muted)
-		a.put(r.x+1, y0+1, maxX, "n starts one", a.th.muted)
-		a.put(r.x+1, y0+2, maxX, "Del removes one", a.th.muted)
+		a.drawEmptySidebar(r.x+1, y0, maxX)
 		return
+	}
+	if a.drawAgentHint(r.x+1, y0+rows-1, maxX, list) { // A line for the agent selected, so it isn't one in the list.
+		rows--
 	}
 	top := max(0, s.sel-rows+1)
 	focused := !a.tabFocused && a.focusedView() == viewAI
@@ -649,6 +742,10 @@ func (a *app) drawSessions(r rect) {
 			a.drawThreadRow(row, x, y, maxX, sel)
 			continue
 		}
+		if row.pipe != nil || row.paused != nil {
+			a.drawPipeRow(row, x, y, maxX, sel)
+			continue
+		}
 		if p := row.past; p != nil { // Its title, and where it ran: the period's heading says when.
 			where := "" // The title comes first: the folder only shows in a wide sidebar.
 			if maxX-x >= 44 {
@@ -673,7 +770,7 @@ func (a *app) drawSessions(r rect) {
 			case strings.HasPrefix(row.key, historyKey): // A period of History.
 				style = a.th.muted.Italic(true)
 			}
-			a.put(x, y, maxX, either(s.folded[row.key], "▸ ", "▾ ")+row.label, pick(sel, a.th.active.Bold(true), style))
+			a.put(x, y, maxX, either(a.isFolded(row.key), "▸ ", "▾ ")+row.label, pick(sel, a.th.active.Bold(true), style))
 			continue
 		}
 		e := row.e
@@ -701,7 +798,7 @@ func (a *app) drawSessions(r rect) {
 // Time.
 
 // isViewing reports whether the user is in this tab now. Notifications skip it (doc 10).
-func (a *app) isViewing(it *tabItem) bool { return a.tabFocused && a.tab() == it }
+func (a *app) isViewing(it *tabItem) bool { return a.page == nil && a.tabFocused && a.tab() == it }
 
 // isVisible reports whether a tab is on screen, even if another has focus.
 func (a *app) isVisible(it *tabItem) bool {
@@ -715,11 +812,15 @@ func (a *app) isVisible(it *tabItem) bool {
 // approximate (Q-72): a bell, or a stretch of output followed by quiet.
 func (a *app) housekeeping(now time.Time) {
 	for _, e := range slices.Clone(a.sessions.entries) {
+		if e.chat != nil {
+			a.maybePark(e, now)
+		}
 		if e.tab == nil || e.tab.term == nil {
 			continue
 		}
 		a.updateEntry(e, now)
 		if e.tab != nil && !e.isShell {
+			a.learnToolID(e, now)
 			a.maybeSleep(e, now)
 		}
 	}
@@ -817,11 +918,19 @@ func (a *app) quitCommand() {
 			}
 		}
 	}
-	if working == 0 {
+	running, _ := a.runs.count()
+	if working == 0 && running == 0 {
 		a.askQuit(map[*buffer.File]bool{})
 		return
 	}
-	a.ask(fmt.Sprintf("%d session(s) look busy, and quitting stops them.", working),
+	warning := fmt.Sprintf("%d session(s) look busy, and quitting stops them.", working)
+	switch {
+	case working == 0:
+		warning = fmt.Sprintf("%d running, which quitting stops: %s.", running, a.runs.names(nil))
+	case running > 0:
+		warning = fmt.Sprintf("%d session(s) look busy and %d running, and quitting stops them: %s.", working, running, a.runs.names(nil))
+	}
+	a.ask(warning,
 		choice{'q', "Quit", func() { a.askQuit(map[*buffer.File]bool{}) }},
 		choice{'c', "Cancel", func() {}})
 }

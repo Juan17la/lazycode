@@ -21,8 +21,12 @@ func TestArgs(t *testing.T) {
 	if got := claude.Args(id, true); !slices.Equal(got, []string{"claude", "--resume", id}) {
 		t.Errorf("claude resume: %v", got)
 	}
-	want := []string{"opencode", "--standalone", "--session", "ses_11111111222243338444555555555555"}
-	if got := opencode.Args(id, true); !slices.Equal(got, want) {
+	// OpenCode makes its own ID, learned after it starts: a new session has none to give.
+	if got := opencode.Args(id, false); !slices.Equal(got, []string{"opencode", "--standalone"}) {
+		t.Errorf("opencode start: %v", got)
+	}
+	want := []string{"opencode", "--standalone", "--session", "ses_abc"}
+	if got := opencode.ArgsTool(id, "ses_abc", true); !slices.Equal(got, want) || !opencode.LearnsID() || claude.LearnsID() {
 		t.Errorf("opencode: %v", got)
 	}
 	if got := codex.Args(id, false); !slices.Equal(got, []string{"codex"}) {
@@ -40,9 +44,14 @@ func TestArgs(t *testing.T) {
 }
 
 func TestMerge(t *testing.T) {
-	all := Merge([]Harness{{Name: "Claude Code", Command: "my-claude"}, {Name: "Aider", Command: "aider"}})
-	if len(all) != 4 || all[0].Command != "my-claude" || all[3].Name != "Aider" {
+	all := Merge([]Harness{{Name: "Claude Code", Command: "my-claude"}, {Name: "Aider", Command: "aider"}, {Name: "Mine", Command: "mine", Format: "text", HeadlessArgs: []string{"{prompt}"}}})
+	n := len(Defaults())
+	if len(all) != n+1 || all[0].Command != "my-claude" || all[0].Format != "claude" || all[n].Name != "Mine" {
 		t.Fatalf("%+v", all)
+	}
+	aider := all[slices.IndexFunc(all, func(h Harness) bool { return h.Name == "Aider" })]
+	if aider.Format != "text" || len(aider.HeadlessArgs) == 0 || aider.Catalog {
+		t.Fatalf("a default replaced by the user's keeps its headless settings, and is always offered: %+v", aider)
 	}
 	if Defaults()[0].Command != "claude" {
 		t.Fatal("the defaults changed")

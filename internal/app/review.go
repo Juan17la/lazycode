@@ -345,7 +345,7 @@ func (a *app) chooseUndo() {
 	e, c := a.sessions.cur, a.curChat()
 	switch {
 	case c == nil:
-		a.message = "Open a Claude Code chat in Orchestrator first."
+		a.message = "This thread is in its tool's own screen: use the tool's commands there."
 		return
 	case c.busy:
 		a.message = "Wait for the turn to end, or interrupt it, first."

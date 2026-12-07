@@ -61,6 +61,13 @@ func mustGetwd() string {
 // withTool starts LazyCode with the test binary set up as an AI tool that can resume.
 func withTool(t *testing.T, mode string, files map[string]string) *ui {
 	t.Helper()
+	u, _ := withToolApp(t, mode, files)
+	return u
+}
+
+// withToolApp is withTool, with the app too, to be used through a.post.
+func withToolApp(t *testing.T, mode string, files map[string]string) (*ui, *app) {
+	t.Helper()
 	tool, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +77,8 @@ func withTool(t *testing.T, mode string, files map[string]string) *ui {
 	root := filepath.Dir(dir)
 	t.Setenv("LocalAppData", filepath.Join(root, "cache"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
-	return prepared(t, dir, map[string]string{"config.toml": fmt.Sprintf(`
+	var a *app
+	u := preparedTweaked(t, dir, map[string]string{"config.toml": fmt.Sprintf(`
 [[harness]]
 name = "Fake"
 command = %q
@@ -86,7 +94,8 @@ name = "Claude Code"
 command = %q
 start_args = ["--session-id", "{id}"]
 resume_args = ["--resume", "{id}"]
-`, tool, tool, tool)})
+`, tool, tool, tool)}, func(x *app) { a = x })
+	return u, a
 }
 
 // startFake picks the fake tool in the session list.
@@ -143,19 +152,19 @@ func TestToolsDontInheritClaudeVariablesInTabs(t *testing.T) {
 	}
 }
 
-func TestMissingToolIsMarkedAndSaysSo(t *testing.T) {
+// A tool that isn't installed isn't offered: with none installed, n says so.
+func TestMissingToolIsntOffered(t *testing.T) {
 	dir := workDir(t, nil)
 	root := filepath.Dir(dir)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	t.Setenv("LocalAppData", filepath.Join(root, "cache"))
+	t.Setenv("PATH", t.TempDir())
 	u := prepared(t, dir, map[string]string{"config.toml": "[[harness]]\nname = \"Ghost\"\ncommand = \"lazycode-no-such-tool\"\n"})
 	u.run("sessions")
 	u.press("n")
-	u.wait("Ghost  (not installed)")
-	u.press("Ghost")
-	u.key(tcell.KeyEnter)
-	u.wait("can't find lazycode-no-such-tool")
-	u.wait("No threads yet") // It isn't added to the list.
+	u.wait("No AI tools found on this machine")
+	u.waitGone("Ghost")
+	u.wait("No threads yet") // Nothing is added to the list.
 }
 
 func TestRenameAndHide(t *testing.T) {
@@ -570,24 +579,26 @@ func TestPlayRunsThenRemembers(t *testing.T) {
 	u.alt('r')
 	u.wait("Command to run here:")
 	u.sendLine(echoCommand("first-run"))
-	u.wait("first-run")
-	u.wait("⏵") // A terminal tab, and shows activity.
+	u.wait("● echo") // Running, on the page.
 
-	// Pressing it again goes to its tab, and doesn't start another (Q-57).
-	u.key(tcell.KeyCtrlBackslash)
-	u.waitGone(`Ctrl+Space leaves`)
+	// Pressing it again goes to the page, and doesn't start another (Q-57).
+	u.alt('e')
+	u.wait("Files")
 	u.alt('r')
-	u.wait(`Ctrl+Space leaves`)
-	if got := strings.Count(u.text(), "first-run"); got > 3 {
-		t.Fatalf("started twice:\n%s", u.text())
-	}
+	u.wait("● echo")
+	u.key(tcell.KeyEnter) // Types in it.
+	u.wait("Keys go to the command")
 	u.key(tcell.KeyCtrlBackslash)
+	u.waitGone("Keys go to the command")
 	u.run("q")
+	u.wait("1 running, which quitting stops: echo.")
+	u.press("q")
 	u.quit()
 
 	// Remembered for next time.
 	later := launch(t, u.dir)
 	later.run("play")
+	later.wait("● echo")
 	later.wait("first-run")
 }
 
@@ -604,16 +615,19 @@ func TestPlayDetects(t *testing.T) {
 	u := prePlay(t, map[string]string{"go.mod": "module x\n", "main.go": "package main\n"})
 	u.alt('r')
 	u.wait("go run .")
+	u.wait("Enter runs what's ticked") // And nothing has run.
 }
 
-func TestPlayWithACommandReplacesTheOldOne(t *testing.T) {
+func TestPlayWithACommandGoesToIt(t *testing.T) {
 	u := prePlay(t, nil)
 	u.run("play " + echoCommand("one"))
-	u.wait("one")
-	u.key(tcell.KeyCtrlBackslash)
-	u.waitGone(`Ctrl+Space leaves`)
+	u.wait("● echo")
+	u.alt('e')
+	u.wait("Files")
 	u.alt('r') // Still running, so it goes there.
-	u.wait(`Ctrl+Space leaves`)
+	u.wait("● echo")
+	u.run("play " + echoCommand("one"))
+	u.wait("● echo")
 }
 
 func TestPlayRunsAgainOnceFinished(t *testing.T) {
@@ -621,11 +635,11 @@ func TestPlayRunsAgainOnceFinished(t *testing.T) {
 		t.Skip("the command here is for sh")
 	}
 	u := prePlay(t, nil)
-	u.run("play echo ran-it")
-	u.wait("[exit 0]")
+	u.run("play echo ran >>runs.txt")
+	u.waitFile("runs.txt", "ran\n")
+	u.wait("exited 0")
 	u.alt('r')
-	u.wait("[exit 0]")
-	u.waitCount("[exit 0]", 1) // The finished tab was replaced.
+	u.waitFile("runs.txt", "ran\nran\n")
 }
 
 func TestCommandBarInputCancels(t *testing.T) {

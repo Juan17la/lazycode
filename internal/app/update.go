@@ -80,7 +80,7 @@ func (a *app) checkForUpdate(on bool) {
 // showUpdateNote shows the message once nothing else is using the command bar. It's only a
 // message, never a question, and what comes first isn't pushed aside for it.
 func (a *app) showUpdateNote() {
-	if a.upd.note == "" || a.message != "" || len(a.prompts) > 0 || a.onboard != nil || a.command != nil || a.find != nil || a.input != nil {
+	if a.upd.note == "" || a.message != "" || len(a.prompts) > 0 || a.onboard != nil || a.command != nil || a.find != nil || a.input != nil || a.box != nil {
 		return
 	}
 	a.message, a.upd.note = a.upd.note, ""

@@ -58,7 +58,7 @@ func TestPartialFileKeepsOtherDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Editor.TabSize != 8 || c.UI.Theme != "dark" || c.Terminal.Scrollback != 1000 {
+	if c.Editor.TabSize != 8 || c.UI.Theme != DefaultTheme || c.Terminal.Scrollback != 1000 {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -149,7 +149,7 @@ func TestFirstConfigHoldsTheChoices(t *testing.T) {
 	if c.UI.Theme != "light" || !c.Editor.AutoSave {
 		t.Fatalf("theme %q, auto-save %v", c.UI.Theme, c.Editor.AutoSave)
 	}
-	if FirstConfig("dark", false) != Template {
+	if FirstConfig(DefaultTheme, false) != Template {
 		t.Fatal("the defaults should be the template")
 	}
 }

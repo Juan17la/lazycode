@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Juan17la/lazycode/internal/buffer"
+	"github.com/Juan17la/lazycode/internal/keymap"
 	"github.com/Juan17la/lazycode/internal/project"
 	"github.com/gdamore/tcell/v2"
 	"github.com/mattn/go-runewidth"
@@ -107,12 +108,12 @@ func init() {
 				}
 			}},
 			{label: "Pipeline", do: func(a *app) { a.showPipeline() }, checked: func(a *app) bool { return a.pipeOn() }},
+			{label: "Usage…", action: "app.usage"},
 			{label: "New Thread in a Worktree…", do: func(a *app) { a.chooseWorktreeTool() }},
 			{label: "Commit Thread…", do: func(a *app) { a.threadCommit() }},
 			{label: "Merge Thread Back", do: func(a *app) { a.threadMerge() }},
 			{label: "Open Pull Request", do: func(a *app) { a.threadPR() }},
 			{label: "Thread Terminal", action: "view.terminal", do: func(a *app) { a.toggleDrawer() }},
-			{label: "Open in Terminal", do: func(a *app) { a.toggleTerminal() }, checked: func(a *app) bool { return a.sessions.cur != nil && a.sessions.cur.Terminal }},
 		}, nil},
 		{"File", []menuItem{
 			{label: "New File…", action: "file.new"},
@@ -210,6 +211,8 @@ func init() {
 			{label: "Hidden AI Sessions…", command: "session hidden"},
 			{},
 			{label: "Run This Folder", action: "run.play"},
+			{label: "Restart What's Running", command: "play restart"},
+			{label: "Stop What's Running", command: "play stop"},
 			{},
 			{label: "Show or Hide Dock", action: "view.terminal"},
 			{},
@@ -230,9 +233,9 @@ func init() {
 			{label: "Create GitHub Repository", command: "repo create"},
 		}, nil},
 		{"Help", []menuItem{
+			{label: "Command Palette…", action: "app.palette"},
 			{label: "Welcome Screen…", action: "app.onboarding"},
-			{label: "Shortcuts…", action: "app.shortcuts"},
-			{label: "All Commands…", do: (*app).openCommandList},
+			{label: "Keyboard Shortcuts…", action: "app.shortcuts"},
 			{},
 			{label: "Documentation and Support…", do: (*app).openLinks},
 			{label: "Tips…", do: (*app).openTips},
@@ -391,14 +394,20 @@ func (a *app) drawMenuBar(w int) {
 		a.put(right, 0, w, label, style)
 		a.hits = append(a.hits, hit{area: rect{right, 0, runewidth.StringWidth(label), 1}, click: func(int, int, tcell.ModMask) { a.do(action) }})
 	}
-	button("? ", a.th.icon["green"], "app.shortcuts")
+	button("? ", a.th.icon["green"], "app.palette")
 	button("⚙ ", a.th.icon["cyan"], "app.settings")
-	right -= 2
-	if right > x {
+	name, dir := a.projects[a.project].Name, filepath.Base(a.dirPath())
+	room := right - x - 4 - runewidth.StringWidth("✻ "+name+" › "+dir) // For Run, and the line before it.
+	label, style := a.runButton(w, room)
+	button(label, style, "run.play")
+	if room >= runewidth.StringWidth(label) {
+		right -= 2
 		a.put(right, 0, right+1, "│", a.th.muted)
 	}
-	name, dir := a.projects[a.project].Name, filepath.Base(a.dirPath())
 	branch := a.branchLabel()
+	if over := runewidth.StringWidth("✻ "+name+" › "+dir) - (right - 2 - x); over > 0 { // The folder matters most.
+		name = runewidth.Truncate(name, max(4, runewidth.StringWidth(name)-over), "…")
+	}
 	width := runewidth.StringWidth("✻ "+name+" › "+dir) + 1
 	if branch != "" {
 		width += runewidth.StringWidth(branch) + 3
@@ -523,7 +532,7 @@ func (a *app) openProjectHub(items []menuItem) {
 	if i := slices.IndexFunc(a.projects, func(p project.Project) bool { return p.Name == a.prevProject }); i >= 0 && i != a.project {
 		start = i
 	}
-	a.openModal(&modal{title: "✻ Switch project", hint: hubHint, filtered: true, compact: true, labelOnly: true, escCloses: true, again: "project.switch", sel: start + 1, build: func() []modalRow {
+	a.openModal(&modal{title: "✻ Switch project", hint: hubHint, filtered: true, labelOnly: true, escCloses: true, again: "project.switch", sel: start + 1, build: func() []modalRow {
 		rows := []modalRow{{label: "Switch to", header: true}}
 		for i, p := range a.projects {
 			rows = append(rows, modalRow{label: either(i == a.project, "✓ ", "  ") + p.Name, hotkey: hotkeyFor(i), value: fmt.Sprintf("%d dirs", len(p.Dirs)), run: func() {
@@ -547,7 +556,7 @@ func (a *app) openDirHub(items []menuItem) {
 	if i := slices.Index(dirs, a.prevDir); i >= 0 && i != start {
 		start = i
 	}
-	a.openModal(&modal{title: "▸ Switch folder", hint: hubHint, width: 72, filtered: true, compact: true, labelOnly: true, escCloses: true, again: "directory.switch", sel: start + 1, build: func() []modalRow {
+	a.openModal(&modal{title: "▸ Switch folder", hint: hubHint, width: 72, filtered: true, labelOnly: true, escCloses: true, again: "directory.switch", sel: start + 1, build: func() []modalRow {
 		current := a.projects[a.project]
 		rows := []modalRow{{label: "In " + current.Name, header: true}}
 		for i, dir := range current.Dirs {
@@ -566,12 +575,12 @@ func (a *app) openDirHub(items []menuItem) {
 
 // openTerminalHub lists the terminals and AI sessions running here, each with its way out.
 func (a *app) openTerminalHub() {
-	a.openModal(&modal{title: "❯ Terminals and AI sessions", hint: "↑↓ move   Enter go to it   Del close it   Esc close", width: 72, compact: true, build: func() []modalRow {
+	a.openModal(&modal{title: "❯ Terminals and AI sessions", hint: "↑↓ move   Enter go to it   Del close it   Esc close", width: 72, build: func() []modalRow {
 		st := a.dir()
 		rows := []modalRow{{label: "Running here", header: true}}
 		for _, p := range st.panes() {
 			for _, it := range p.tabs {
-				if it.term == nil {
+				if it.term == nil || (it.sess != nil && !it.sess.isShell && !it.sess.listed()) { // A pipeline's agent isn't one of the threads.
 					continue
 				}
 				label, icon, _ := a.tabLabel(it)
@@ -598,7 +607,7 @@ func (a *app) openTerminalHub() {
 
 // openTips is Help's Tips: what's handy to know, and not in any menu.
 func (a *app) openTips() {
-	a.openModal(&modal{title: "? Tips", hint: "Esc close", width: 72, compact: true, build: func() []modalRow {
+	a.openModal(&modal{title: "? Tips", hint: "Esc close", width: 72, build: func() []modalRow {
 		return []modalRow{
 			{label: "Good to know", header: true},
 			{label: "Drag selects text. Double click takes a word, triple a line."},
@@ -668,30 +677,63 @@ func (a *app) openGoToLine() {
 	}})
 }
 
-// allCommands is what Help lists.
-var allCommands = [][2]string{
-	{"save", "Save the file"}, {"new", "New file"}, {"close", "Close the tab"}, {"q", "Quit"},
-	{"project", "Switch project"}, {"project new", "New project"}, {"project close", "Close this project"}, {"project delete", "Delete this project from the list"},
-	{"dir", "Switch folder"}, {"dir open", "Open any folder"}, {"dir add", "Add a folder"}, {"dir remove", "Take this folder out of the project"},
-	{"tree", "Show all folders in Files"}, {"view", "Move a view to the other panel"},
-	{"move", "Move a terminal between the editor area and the bottom panel, or the views to the other panel"}, {"term", "New terminal"}, {"dock", "Show or hide the dock"}, {"session", "New AI session"}, {"session hidden", "Hidden AI sessions"}, {"ai", "AI mode, in and out"}, {"sessions", "Show the AI sessions in the panel"},
-	{"play", "Run this folder"}, {"split", "Split right"}, {"split down", "Split below"}, {"wrap", "Word wrap"},
-	{"find", "Find"}, {"replace", "Replace"}, {"search", "Find in folder"}, {"selectall", "Select all matches"},
-	{"definition", "Go to definition"}, {"rename", "Rename the symbol"}, {"format", "Format the file"},
-	{"git", "Show Git"}, {"push", "Push"}, {"pull", "Pull"}, {"fetch", "Fetch"}, {"repo create", "Create a GitHub repository"},
-	{"settings", "Settings"}, {"appearance", "Appearance"}, {"themes", "Themes"}, {"plugins", "Plugins"}, {"store", "Plugin store"},
-	{"shortcuts", "Shortcuts"}, {"onboard", "Welcome screen"}, {"menu", "Menus"}, {"messages", "Recent messages"},
-	{"config", "Open config.toml"}, {"config keys", "Open keys.toml"}, {"config projects", "Open projects.toml"},
-	{"update", "Install the latest version"},
+// paletteMore is what the palette offers that no menu has.
+var paletteMore = []menuItem{
+	{label: "Run: The Whole Project", command: "play all"},
+	{label: "Terminal: Move to the Other Area", command: "move"},
+	{label: "AI: Threads in the Sidebar", action: "view.sessions"},
+	{label: "Help: Recent Messages…", command: "messages"},
+	{label: "Settings: Plugin Store…", command: "store"},
+	{label: "Settings: Open config.toml", command: "config"},
+	{label: "Settings: Open keys.toml", command: "config keys"},
+	{label: "Settings: Open projects.toml", command: "config projects"},
 }
 
-func (a *app) openCommandList() {
-	a.openModal(&modal{title: "All commands", hint: "Type to filter   Enter run   Esc close", filtered: true, width: 70, build: func() []modalRow {
+// paletteItems is every command once: the menus' items named after their menu, the shortcuts no
+// menu has, then paletteMore.
+func paletteItems() []menuItem {
+	var out []menuItem
+	labels, actions := map[string]bool{}, map[string]bool{}
+	add := func(item menuItem) {
+		plain := item.do == nil && item.run == nil && item.command == "" // Does only its action.
+		if item.label == "" || labels[item.label] || plain && actions[item.action] {
+			return
+		}
+		labels[item.label], actions[item.action] = true, true
+		out = append(out, item)
+	}
+	for _, group := range menuBar {
+		name := either(group.name == modeMenu, "AI", group.name)
+		for _, item := range group.items {
+			if item.label != "" {
+				item.label = name + ": " + strings.TrimSuffix(item.label, "…")
+			}
+			add(item)
+		}
+	}
+	for _, entry := range keymap.Catalog {
+		if !actions[entry.Action] {
+			add(menuItem{label: entry.Family + ": " + entry.Label, action: entry.Action})
+		}
+	}
+	for _, item := range paletteMore {
+		add(item)
+	}
+	return out
+}
+
+// openPalette is F1, as in VS Code: find any command by its name, see its key, and run it.
+func (a *app) openPalette() {
+	a.openModal(&modal{title: "❯ Commands", hint: "Type to filter   Enter run   Esc close", filtered: true, width: 76, build: func() []modalRow {
 		var rows []modalRow
-		for _, c := range allCommands {
-			rows = append(rows, modalRow{label: c[1], value: ":" + c[0], run: func() {
+		for _, item := range paletteItems() {
+			hint := a.menuHint(item)
+			if hint == "" && item.command != "" {
+				hint = ":" + item.command // So typing :push finds Push.
+			}
+			rows = append(rows, modalRow{label: item.label, value: hint, run: func() {
 				a.closeModal(false)
-				a.run(c[0])
+				a.runMenuItem(item)
 			}})
 		}
 		return rows

@@ -11,6 +11,9 @@ import (
 // do runs an action from the keymap. Every name here is listed in keymap's defaults, and
 // a test checks that each one is handled.
 func (a *app) do(action string) bool {
+	if a.leavePage(action) {
+		return true
+	}
 	a.aiSync()
 	if a.aiMode && a.doInAIMode(action) {
 		return true
@@ -52,7 +55,7 @@ func (a *app) do(action string) bool {
 			return true
 		}
 		a.message = a.keyFor("view.sessions") + " shows the sessions, where this removes one from the list."
-	case "panel.search", "session.fork", "session.pin", "session.worktree": // /, f, p and w in Orchestrator's sidebar.
+	case "panel.search", "session.fork", "session.pin", "session.worktree", "session.show", "sidebar.tab": // /, f, p and w in Orchestrator's sidebar.
 		a.message = a.keyFor("view.sessions") + " shows the threads, where this works."
 	case "project.switch":
 		a.openProjectHub(projectItems)
@@ -102,8 +105,12 @@ func (a *app) do(action string) bool {
 		a.openPlugins()
 	case "app.store":
 		a.storeCommand()
+	case "app.palette":
+		a.openPalette()
 	case "app.shortcuts":
 		a.openShortcuts()
+	case "app.usage":
+		a.toggleUsage()
 	case "app.onboarding":
 		a.openOnboarding()
 	case "app.quit":
@@ -230,10 +237,18 @@ func (a *app) doInEditor(action string) bool {
 		a.openFind(it, true)
 	case "lsp.definition":
 		a.definition()
+	case "lsp.complete":
+		a.suggestCommand()
 	case "lsp.rename":
 		a.renameCommand()
 	case "lsp.format":
 		a.format()
+	case "lsp.hover":
+		a.hover()
+	case "lsp.next_problem":
+		a.nextProblem(1)
+	case "lsp.previous_problem":
+		a.nextProblem(-1)
 	default:
 		return false
 	}

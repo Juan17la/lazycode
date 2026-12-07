@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Juan17la/lazycode/internal/agent"
 	"github.com/Juan17la/lazycode/internal/buffer"
 	"github.com/Juan17la/lazycode/internal/config"
 	"github.com/Juan17la/lazycode/internal/editor"
@@ -39,14 +40,15 @@ type dirState struct {
 	focus *pane  // The pane new tabs go in, and that keys go to. Can be the dock, or ai in Orchestrator.
 	// codeFocus is where focus was in Code before Orchestrator took it, to put it back.
 	codeFocus *pane
-	top       int      // First tree row on screen.
-	play      *tabItem // The tab :play last started here (Q-57).
+	top       int // First tree row on screen.
 }
 
 type app struct {
 	trashDir string        // Made by the first delete.
 	trashed  []trashedFile // Newest last.
 	pipe     *pipeline     // The pipeline Orchestrator shows when no thread is open.
+	page     page          // The page over the whole window, such as Run or Usage, if one's open.
+	usage    *usageLog     // What the agents used, read from usage.json once needed.
 	screen   tcell.Screen
 	redraw   chan struct{}
 	projects []project.Project
@@ -61,36 +63,46 @@ type app struct {
 	watcher   *tree.Watcher // Nil if the OS wouldn't give one, and r still refreshes.
 	watching  []string
 
-	cfg        config.Config
-	keys       *keymap.Map
-	th         theme
-	showSecond bool           // The second panel is open (Q-18).
-	panelOf    map[string]int // Which panel holds each view: 0 is the first, 1 the second.
-	onTop      [2]string      // The view showing in each panel, if it holds several.
-	focusPanel int            // The panel with focus, when a tab hasn't got it.
-	sessions   sessionList
-	input      *inputBar
-	review     *review     // The change being looked over before it's applied.
-	onboard    *onboarding // The first-run screen, while it's open.
-	srch       searchState
-	git        gitState
-	playSaved  *run.Saved
-	live       liveUpdates
-	hl         highlighting
-	lang       language
-	marks      map[*buffer.File]*fileMarks
-	gitMarks   gitBadges
-	modals     []*modal  // Open windows, the last on top.
-	menu       *openMenu // The open menu.
-	mouse      mouseState
-	termSel    termSelection
-	panelW     int    // A panel's width, once dragged. 0 is the default.
-	dockH      int    // The dock's height, once dragged. 0 is the default.
-	dockHidden bool   // The dock is put away, and its tools keep running.
-	floating   []rect // Boxes drawn over everything this frame, with their own background.
-	lines      []rect // Border lines drawn this frame, which joinLines joins where they meet.
-	plugins    pluginState
-	storeApp   storeState
+	cfg            config.Config
+	keys           *keymap.Map
+	th             theme
+	showSecond     bool           // The second panel is open (Q-18).
+	panelOf        map[string]int // Which panel holds each view: 0 is the first, 1 the second.
+	onTop          [2]string      // The view showing in each panel, if it holds several.
+	focusPanel     int            // The panel with focus, when a tab hasn't got it.
+	sessions       sessionList
+	input          *inputBar
+	box            *textBox    // A text box being written in, over everything.
+	review         *review     // The change being looked over before it's applied.
+	onboard        *onboarding // The first-run screen, while it's open.
+	srch           searchState
+	git            gitState
+	playSaved      *run.Saved
+	runs           *runPage // What Run started, and its page (runs.go).
+	live           liveUpdates
+	hl             highlighting
+	lang           language
+	marks          map[*buffer.File]*fileMarks
+	gitMarks       gitBadges
+	modals         []*modal    // Open windows, the last on top.
+	menu           *openMenu   // The open menu.
+	complete       *completion // Suggestions under the cursor.
+	snippet        *snippetRun // A snippet whose placeholders Tab goes through.
+	hint           *paramHint  // The parameters of the call the cursor is in.
+	wordCache      map[*buffer.File]wordsAt
+	hoverBox       *hoverBox
+	hoverSeq       int
+	caretX, caretY int // Where the focused file's cursor was drawn, if caretOn.
+	caretOn        bool
+	mouse          mouseState
+	termSel        termSelection
+	panelW         int    // A panel's width, once dragged. 0 is the default.
+	dockH          int    // The dock's height, once dragged. 0 is the default.
+	dockHidden     bool   // The dock is put away, and its tools keep running.
+	floating       []rect // Boxes drawn over everything this frame, with their own background.
+	lines          []rect // Border lines drawn this frame, which joinLines joins where they meet.
+	plugins        pluginState
+	storeApp       storeState
 
 	tabFocused     bool
 	aiMode         bool // Orchestrator (D-47): the whole window is for AI, in place of Code.
@@ -147,6 +159,7 @@ func newApp(screen tcell.Screen, projects []project.Project, dir, startup string
 	a.dirOf[p] = d
 	a.setTheme(a.cfg.UI.Theme)
 	a.playSaved = run.NewSaved(a.settingsPath("directories.toml"))
+	a.runs = newRunPage()
 	a.sessions.send = func(title, body string) { go notify.Send(title, body) } //nolint:errcheck // The green detail still shows.
 	a.sessions.cpuOf = session.TreeCPU
 	a.sessions.folded = map[string]bool{historyKey: true, periodKey(3): true, periodKey(4): true} // History starts folded, and its older periods.
@@ -183,6 +196,11 @@ func runApp(screen tcell.Screen, projects []project.Project, dir, startup string
 	a.loadState()
 	a.loadSessions()
 	defer a.saveSessions()
+	defer a.pausePipelineOnQuit()        // Before the threads are saved, and the agents stop.
+	a.pipe = a.loadPipeline(a.dirPath()) // A pipeline paused here last time shows in the sidebar.
+	if a.pipe != nil {
+		a.sessions.tab = tabPipelines
+	}
 	a.startLive()
 	defer a.stopLive()
 	defer a.emptyTrash()
@@ -249,6 +267,14 @@ func runApp(screen tcell.Screen, projects []project.Project, dir, startup string
 			}
 		case task := <-a.tasks:
 			task()
+			// Agents send a task for each bit of text they write: several at once would draw the whole
+			// screen hundreds of times a second. A frame at most, as for terminal output.
+			if time.Since(drawn) < frame {
+				if tick == nil {
+					tick = time.After(frame)
+				}
+				continue
+			}
 		case now := <-second.C:
 			a.housekeeping(now)
 			a.gitTick(now)
@@ -268,6 +294,7 @@ func runApp(screen tcell.Screen, projects []project.Project, dir, startup string
 		a.syncLive()
 		a.syncHighlight()
 		a.syncServers()
+		a.syncEdited()
 		a.draw()
 		drawn = time.Now()
 	}
@@ -328,6 +355,7 @@ func (a *app) closeAllTabs() {
 		e.stopChat()
 		e.closeDrawer()
 	}
+	a.stopRuns()
 	var wg sync.WaitGroup
 	for _, st := range a.dirs {
 		for _, p := range st.panes() {
@@ -372,6 +400,14 @@ func (a *app) loadSettings() {
 	}
 	a.keys = keys
 	a.setTheme(a.cfg.UI.Theme)
+	switch mb := a.cfg.Sessions.AgentMemoryMB; {
+	case mb < 0:
+		agent.MemoryMax = 0
+	case mb == 0:
+		agent.MemoryMax = agent.AutoMemoryMax()
+	default:
+		agent.MemoryMax = int64(mb) << 20
+	}
 	for _, st := range a.dirs {
 		for _, p := range st.panes() {
 			for _, it := range p.tabs {
@@ -415,6 +451,8 @@ func (a *app) finishPaste(text string) {
 	case a.onboard != nil:
 	case len(a.modals) > 0:
 		a.modalPaste(text)
+	case a.box != nil:
+		a.box.field.insert(text)
 	case a.find != nil:
 		a.find.paste(a, text)
 	case a.input != nil:
@@ -424,6 +462,10 @@ func (a *app) finishPaste(text string) {
 	case a.review == nil && len(a.prompts) == 0 && a.command == nil && a.switcher == nil && !a.tabFocused && a.focusedView() == viewSearch:
 		a.searchPaste(text)
 	case a.command != nil || a.switcher != nil || len(a.prompts) > 0:
+	case a.page != nil:
+		a.page.paste(a, text)
+	case a.tabFocused && a.pipeOn():
+		a.pipePaste(text)
 	case a.tabFocused && a.curChat() != nil:
 		a.curChat().insert(text)
 	case !a.tabFocused || it == nil:
@@ -468,6 +510,14 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 		a.handleMenuKey(ev)
 		return
 	}
+	if a.box != nil {
+		a.handleBoxKey(ev)
+		return
+	}
+	if a.pageHasKeys() {
+		a.pageKey(ev)
+		return
+	}
 	toggle := keymap.Name(ev) == keymap.Toggle
 	if toggle && !a.tabFocused && (a.agentTab() != nil || a.curChat() != nil || a.pipeOn()) && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil {
 		a.enterTab() // Ctrl+Space again goes back in: it works from one hand, both ways.
@@ -510,6 +560,9 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 		a.chatKey(a.sessions.cur, ev)
 		return
 	}
+	if a.hoverBox != nil {
+		a.closeHover() // Any key closes it, as moving on does in VS Code.
+	}
 	it := a.tab()
 	if a.tabFocused && it == nil {
 		a.tabFocused = false
@@ -530,7 +583,15 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 	if a.tabFocused {
 		context = keymap.Editor
 	}
+	if context == keymap.Editor && (a.complete != nil && a.completeKey(it, ev) || a.snippetKey(it, ev)) {
+		return
+	}
+	before := a.complete
 	a.handleBoundKey(context, it, ev)
+	if context == keymap.Editor {
+		a.afterEditorKey(it, ev, before)
+		a.hintAfterKey(it, ev)
+	}
 }
 
 // handleBoundKey runs what the keymap says, and types what it doesn't claim. Every
@@ -604,10 +665,15 @@ func (a *app) run(line string) {
 	if len(fields) == 0 {
 		return
 	}
+	if !slices.Contains([]string{"q", "quit", "play", "p", "usage"}, fields[0]) {
+		a.closePage()
+	}
 	it := a.tab()
 	switch fields[0] {
 	case "q", "quit":
 		a.quitCommand()
+	case "usage":
+		a.toggleUsage()
 	case "play", "p":
 		a.playCommand(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), fields[0])))
 	case "session":

@@ -18,6 +18,7 @@ type question struct {
 	options      []option
 	multi        bool
 	picked       []bool
+	other        string // Typed instead of picking an option.
 }
 
 type option struct{ label, description string }
@@ -100,6 +101,9 @@ func (a *app) nextQuestion(e *sessionEntry, it *chatItem) {
 				labels = append(labels, o.label)
 			}
 		}
+		if q.other != "" {
+			labels = []string{q.other}
+		}
 		answers[q.text] = strings.Join(labels, ", ")
 		said = append(said, answers[q.text])
 	}
@@ -117,6 +121,12 @@ func (a *app) nextQuestion(e *sessionEntry, it *chatItem) {
 	if c.pendingApproval() == nil {
 		e.status = session.Running
 	}
+}
+
+// answerOther answers the question waiting with what was typed, instead of one of its options.
+func (a *app) answerOther(e *sessionEntry, it *chatItem, text string) {
+	it.questions[it.at].other = text
+	a.nextQuestion(e, it)
 }
 
 // questionLines draws the question that waits: what it asks, then its options, which a click picks.

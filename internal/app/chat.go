@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Juan17la/lazycode/internal/agent"
 	"github.com/Juan17la/lazycode/internal/editor"
@@ -63,13 +64,14 @@ type chatItem struct {
 
 // chat is a native thread's state.
 type chat struct {
-	drv              *agent.Claude
+	drv              agent.Driver
 	items            []*chatItem
 	live             string // Text arriving, before its block ends.
 	busy             bool
 	model, mode      string
 	effort           string
 	models, commands []string
+	labels           []string // Each of models with its version, as Claude Code describes it.
 	context, window  int
 	cost             float64
 	input            []rune
@@ -85,16 +87,33 @@ type chat struct {
 	suggest          []string
 	suggestAt        int
 	// O4: what the turns changed, the agent's list, and the diff shown instead of the chat.
-	turn    int      // Messages sent, so the turn an edit is in.
-	prompts []string // Each turn's message.
+	active  time.Time // When the tool last did something, or was sent something.
+	turn    int       // Messages sent, so the turn an edit is in.
+	prompts []string  // Each turn's message.
 	changed []*changedFile
 	todos   []todo
 	diff    *diffView
 	told    string // Said to the tool with the next message, such as that a turn was undone.
+	// Usage: the thread's, the running totals the tool last reported, and its plan's limit.
+	stats     usageTotals
+	ranTokens agent.Tokens
+	ranCost   float64
+	sentTime  time.Time
+	limit     *agent.RateLimit
+	statsOpen bool
+	statsTop  int
+	// The composer as last drawn, its first line shown, and the selection's other end, if any.
+	lines     []span
+	inTop     int
+	anchor    int
+	selecting bool
 }
 
-// native reports whether a thread is shown as a chat: Claude Code's, unless it was opened in its screen.
-func (a *app) native(e *sessionEntry) bool { return e.Harness == "Claude Code" && !e.Terminal }
+// native reports whether a thread is shown as a chat: a pipeline's agent, which the pipeline drives.
+// Every other thread is the tool's own screen in a tab.
+func (a *app) native(e *sessionEntry) bool {
+	return e.Pipeline != "" || e.Headless
+}
 
 // curChat is the shown thread's chat, if it's one.
 func (a *app) curChat() *chat {
@@ -122,6 +141,17 @@ func claudeSaved(id string) string {
 
 // startChat runs the tool for a thread and shows it. from, if set, is a chat to fork.
 func (a *app) startChat(e *sessionEntry, h session.Harness, from string) bool {
+	if !a.wakeChat(e, h, from) {
+		return false
+	}
+	a.enterOrchestrator()
+	a.sessions.cur, a.sessions.past = e, nil
+	a.tabFocused = true
+	return true
+}
+
+// wakeChat runs the tool for a thread, leaving what's shown as it is.
+func (a *app) wakeChat(e *sessionEntry, h session.Harness, from string) bool {
 	if _, err := os.Stat(e.Dir); err != nil {
 		a.message = e.Name + "'s folder is missing: " + e.Dir
 		return false
@@ -132,42 +162,72 @@ func (a *app) startChat(e *sessionEntry, h session.Harness, from string) bool {
 			c.items = itemsOf(turns)
 		}
 	}
+	c.active = time.Now()
 	e.chat = c
 	if !a.runChat(e, h, from) {
 		e.chat = nil
 		return false
 	}
-	a.enterOrchestrator()
 	e.status, e.Used = session.Running, time.Now()
-	a.sessions.cur, a.sessions.past = e, nil
-	a.tabFocused = true
 	return true
 }
 
 // runChat starts the tool behind a chat. Events from a tool that's since been replaced are dropped.
 func (a *app) runChat(e *sessionEntry, h session.Harness, from string) bool {
 	c := e.chat
-	id, resume := e.ID, claudeSaved(e.ID) != ""
-	if from != "" {
-		id, resume = from, true
-	}
-	args := agent.ClaudeArgs(h.Command, id, resume, c.mode, c.model, c.effort)
-	if from != "" {
-		args = append(args, "--fork-session", "--session-id", e.ID)
-	}
-	var drv *agent.Claude
+	var drv agent.Driver
 	started := make(chan struct{})
-	drv, err := agent.StartClaude(e.Dir, args, term.ToolEnv(os.Environ()), func(ev agent.Event) {
+	on := func(ev agent.Event) {
 		<-started
 		a.post(func() {
 			if e.chat == c && c.drv == drv {
 				a.chatEvent(e, ev)
 			}
 		})
-	})
-	if err != nil {
-		a.message = h.Name + " didn't start: " + err.Error()
+	}
+	env := term.ToolEnv(os.Environ())
+	perms := permPreset(permAsk)
+	if e.Approve == permCustom {
+		perms = decodePerms(e.Perms)
+	}
+	switch {
+	case e.Headless && h.Format == "opencode": // OpenCode's own session ID, once it has made one.
+		mode := c.mode
+		if e.Approve == permCustom { // The table decides, not --auto.
+			mode = either(noAsking(perms, catEdit) == deny, "plan", "default")
+			env = append(env, "OPENCODE_CONFIG_CONTENT="+openCodePerms(perms))
+		}
+		drv = agent.StartOpenCode(h.Command, e.Dir, e.ToolID, env, c.model, c.effort, mode, on)
+	case e.Headless && h.Format == "codex":
+		mode, extra := c.mode, []string(nil)
+		if e.Approve == permCustom {
+			mode, extra = codexPerms(perms)
+		}
+		x := agent.StartCodex(h.Command, e.Dir, e.ToolID, env, c.model, c.effort, mode, on)
+		x.Extra = extra
+		drv = x
+	case e.Headless && (h.Format == "gemini" || h.Format == "text"):
+		spec := agent.Spec{Command: h.Command, Format: h.Format, Args: h.HeadlessArgs, ModelArgs: h.ModelArgs, EffortArgs: h.EffortArgs,
+			ResumeArgs: h.ResumeHeadlessArgs, PermArgs: genericPerms(h.PermArgs, perms)}
+		drv = agent.StartExec(spec, e.Dir, e.ToolID, env, c.model, c.effort, on)
+	case e.Headless && h.Format != "claude":
+		a.message = h.Name + " can't run as a chat: give its harness a format and headless_args."
 		return false
+	default:
+		id, resume := e.ID, claudeSaved(e.ID) != ""
+		if from != "" {
+			id, resume = from, true
+		}
+		args := append(agent.ClaudeArgs(h.Command, id, resume, c.mode, c.model, c.effort), e.lean...)
+		if from != "" {
+			args = append(args, "--fork-session", "--session-id", e.ID)
+		}
+		claude, err := agent.StartClaude(e.Dir, args, env, on)
+		if err != nil {
+			a.message = h.Name + " didn't start: " + err.Error()
+			return false
+		}
+		drv = claude
 	}
 	c.drv = drv
 	close(started)
@@ -177,12 +237,13 @@ func (a *app) runChat(e *sessionEntry, h session.Harness, from string) bool {
 // chatEvent applies what the tool did.
 func (a *app) chatEvent(e *sessionEntry, ev agent.Event) {
 	c := e.chat
+	c.active = time.Now()
 	add := func(it *chatItem) { c.items = append(c.items, it) }
 	viewing := a.aiMode && a.sessions.cur == e
 	switch ev.Kind {
 	case agent.Init:
 		if len(ev.Models) > 0 {
-			c.models = ev.Models
+			c.models, c.labels = ev.Models, ev.Labels
 		}
 		if ev.Model != "" {
 			c.commands, c.mode = ev.Commands, ev.Mode
@@ -210,10 +271,11 @@ func (a *app) chatEvent(e *sessionEntry, ev agent.Event) {
 			}
 		}
 		add(&chatItem{kind: ciTool, tool: ev.Tool, input: ev.Input, id: ev.ID})
+		a.noteTool(e, ev.Tool)
 	case agent.ToolResult:
 		for _, it := range slices.Backward(c.items) {
 			if it.kind == ciTool && it.id == ev.ID {
-				it.result, it.failed, it.done = ev.Text, ev.IsError, true
+				it.result, it.failed, it.done = clip(ev.Text), ev.IsError, true
 				if ev.IsError {
 					c.dropEdit(ev.ID)
 				}
@@ -226,20 +288,39 @@ func (a *app) chatEvent(e *sessionEntry, ev agent.Event) {
 			it.questions = parseQuestions(ev.Raw)
 		}
 		add(it)
+		if it.questions == nil {
+			switch answer, why := a.approvalFor(e, ev.Tool, ev.Raw); answer {
+			case allow:
+				a.answerTool(e, it, true, false)
+				it.answer = "Allowed: " + why
+				return
+			case deny:
+				a.answerTool(e, it, false, false)
+				it.answer = "Denied: " + why + " isn't allowed in this pipeline"
+				return
+			}
+		}
 		e.status = session.Attention
 		if !viewing {
 			a.sessions.send(e.Name, pick(it.questions != nil, "Claude Code has a question", ev.Tool+" is asking to run"))
 		}
+	case agent.Session:
+		e.ToolID = ev.ID
+		a.saveSessions()
 	case agent.UserEcho:
 		add(&chatItem{kind: ciNote, text: ev.Text})
 	case agent.Usage:
 		c.context = ev.Context
+	case agent.Limit:
+		c.limit = ev.Limit
+		a.pipeWatchLimit(e, ev.Limit)
 	case agent.Mode:
 		c.mode, e.Mode = ev.Mode, ev.Mode
 		a.saveSessions()
 	case agent.Done:
 		c.busy, c.live = false, ""
-		c.cost = ev.Cost
+		a.noteTurn(e, ev)
+		c.cost = c.stats.Cost
 		if ev.Window > 0 {
 			c.window = ev.Window
 		}
@@ -264,7 +345,7 @@ func (a *app) chatEvent(e *sessionEntry, ev agent.Event) {
 		c.drv, c.busy = nil, false
 		e.status = session.Exited
 		a.pipeDone(e)
-		add(&chatItem{kind: ciError, text: "Claude Code stopped. " + either(ev.Text == "", "", ev.Text+" ") + "Enter in the sidebar starts it again."})
+		add(&chatItem{kind: ciError, text: e.Harness + " stopped. " + either(ev.Text == "", "", ev.Text+" ") + "Enter in the sidebar starts it again."})
 	}
 }
 
@@ -274,9 +355,12 @@ func (a *app) sendChat(c *chat, text string) {
 	if text == "" {
 		return
 	}
+	if a.threadCommand(c, text) {
+		return
+	}
 	c.sent, c.sentAt = append(c.sent, text), len(c.sent)+1
 	c.scroll = 0
-	if c.drv == nil {
+	if c.drv == nil && !a.unpark(a.chatEntry(c)) {
 		a.message = "The tool isn't running. Enter in the sidebar starts it again."
 		return
 	}
@@ -288,9 +372,14 @@ func (a *app) sendChat(c *chat, text string) {
 }
 
 func (a *app) sendNow(c *chat, text string) {
+	c.active = time.Now()
 	c.items = append(c.items, &chatItem{kind: ciUser, text: text})
 	c.busy = true
 	c.turn++
+	c.sentTime = time.Now()
+	if c.turn == 1 && len(c.items) == 1 { // A new thread's first message.
+		a.usageLog().Threads++
+	}
 	c.prompts = append(c.prompts, text)
 	c.drv.Send(c.told + text)
 	c.told = ""
@@ -333,6 +422,88 @@ func (e *sessionEntry) stopChat() {
 	}
 	e.chat = nil
 	e.status = session.Sleeping
+}
+
+// parkChat stops a chat's tool to free its memory, and keeps the chat: what's sent to it starts the
+// tool again on the same conversation. What the stopped tool still says is dropped, as it's no longer
+// the chat's, so it doesn't read as a crash.
+func (e *sessionEntry) parkChat() {
+	c := e.chat
+	if c == nil || c.drv == nil {
+		return
+	}
+	c.drv.Close()
+	c.drv, c.busy, c.live = nil, false, ""
+	for _, it := range c.items { // Its questions can't be answered now.
+		if it.kind == ciApproval && it.answer == "" {
+			it.answer = "Not answered: the agent was stopped"
+		}
+	}
+	if e.status == session.Running {
+		e.status = session.Sleeping
+	}
+}
+
+// unpark starts a stopped chat's tool again, on the same conversation, and reports whether it did.
+func (a *app) unpark(e *sessionEntry) bool {
+	if e == nil || e.chat == nil || e.chat.drv != nil {
+		return e != nil && e.chat != nil && e.chat.drv != nil
+	}
+	h, ok := a.harness(e.Harness)
+	if !ok || !a.runChat(e, h, "") {
+		return false
+	}
+	e.chat.active = time.Now()
+	e.status, e.Used = session.Running, time.Now()
+	return true
+}
+
+// chatEntry is the thread a chat belongs to.
+func (a *app) chatEntry(c *chat) *sessionEntry {
+	for _, e := range a.sessions.entries {
+		if e.chat == c {
+			return e
+		}
+	}
+	return nil
+}
+
+// maybePark stops a chat's tool once it has been idle a while (doc 10, Q-77), as a tab's tool sleeps. A
+// pipeline's agent goes after a minute, as its pipeline starts it again when it needs it.
+func (a *app) maybePark(e *sessionEntry, now time.Time) {
+	c := e.chat
+	if c.drv == nil || c.busy || len(c.queue) > 0 || c.pendingApproval() != nil || a.cfg.Sessions.SleepAfterMinutes == 0 {
+		return
+	}
+	after := time.Duration(a.cfg.Sessions.SleepAfterMinutes) * time.Minute
+	switch {
+	case e.Pipeline != "":
+		if p := a.pipe; p != nil && (p.busy[e] || p.halted[e]) {
+			return
+		}
+		after = time.Minute
+	case a.curChat() == c:
+		return
+	}
+	if now.Sub(c.active) >= after {
+		e.parkChat()
+	}
+}
+
+// maxResult is the most of a tool's output a chat keeps. Reading a large file or a long log would
+// otherwise stay in memory for as long as the chat does.
+const maxResult = 64 << 10
+
+// clip keeps the start of a tool's output, copied so the rest can be freed.
+func clip(s string) string {
+	if len(s) <= maxResult {
+		return s
+	}
+	cut := maxResult
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.Clone(s[:cut]) + fmt.Sprintf("\n… %d KB more, not kept", (len(s)-cut)>>10)
 }
 
 // restartChat starts the tool again on the same chat, for what only a new start can change.
@@ -379,9 +550,49 @@ func (a *app) chatKey(e *sessionEntry, ev *tcell.EventKey) {
 		}
 		return
 	}
+	// The selection: Shift and the arrows make it, Ctrl+C copies it, Ctrl+X cuts it, and typing
+	// replaces it. Any other key lets it go.
+	editing := name == "backspace" || name == "delete" || name == "alt+enter" || name == "ctrl+j" ||
+		ev.Key() == tcell.KeyRune && ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) == 0
+	switch name {
+	case "ctrl+c", "ctrl+x":
+		if text := c.selected(); text != "" {
+			a.copyText(text)
+			if name == "ctrl+x" {
+				c.cutSel()
+				a.suggestFor(c)
+			}
+			a.message = either(name == "ctrl+x", "Cut.", "Copied.")
+		}
+		return
+	case "shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "shift+end":
+		if !c.selecting {
+			c.anchor, c.selecting = c.cursor, true
+		}
+		switch name {
+		case "shift+left":
+			c.cursor = max(0, c.cursor-1)
+		case "shift+right":
+			c.cursor = min(len(c.input), c.cursor+1)
+		case "shift+up", "shift+down":
+			if !c.moveLine(pick(name == "shift+up", -1, 1)) {
+				c.cursor = pick(name == "shift+up", 0, len(c.input))
+			}
+		case "shift+home":
+			c.cursor, _ = c.lineEnds()
+		case "shift+end":
+			_, c.cursor = c.lineEnds()
+		}
+		return
+	}
+	if !editing {
+		c.selecting = false
+	}
 	switch name {
 	case "esc":
 		switch {
+		case c.statsOpen:
+			c.statsOpen = false
 		case len(c.suggest) > 0:
 			c.suggest = nil
 		case c.busy && time.Since(c.escAt) < escTwice:
@@ -394,10 +605,11 @@ func (a *app) chatKey(e *sessionEntry, ev *tcell.EventKey) {
 		}
 		return
 	case "enter":
-		if len(c.suggest) > 0 {
+		if w, _ := c.word(); len(c.suggest) > 0 && c.suggest[c.suggestAt] != w { // Typed out in full, it's sent.
 			c.accept()
 			return
 		}
+		c.suggest = nil
 		text := string(c.input)
 		c.input, c.cursor = nil, 0
 		a.sendChat(c, text)
@@ -413,27 +625,38 @@ func (a *app) chatKey(e *sessionEntry, ev *tcell.EventKey) {
 	case "alt+enter", "ctrl+j":
 		c.insert("\n")
 	case "backspace":
-		if c.cursor > 0 {
+		if !c.cutSel() && c.cursor > 0 {
 			c.input = slices.Delete(c.input, c.cursor-1, c.cursor)
 			c.cursor--
 		}
 	case "delete":
-		if c.cursor < len(c.input) {
+		if !c.cutSel() && c.cursor < len(c.input) {
 			c.input = slices.Delete(c.input, c.cursor, c.cursor+1)
 		}
 	case "left":
 		c.cursor = max(0, c.cursor-1)
 	case "right":
 		c.cursor = min(len(c.input), c.cursor+1)
-	case "home", "ctrl+a":
-		c.cursor = 0
+	case "home", "ctrl+a": // The line's start, and then the whole message's.
+		if start, _ := c.lineEnds(); c.cursor != start {
+			c.cursor = start
+		} else {
+			c.cursor = 0
+		}
 	case "end", "ctrl+e":
-		c.cursor = len(c.input)
+		if _, end := c.lineEnds(); c.cursor != end {
+			c.cursor = end
+		} else {
+			c.cursor = len(c.input)
+		}
 	case "ctrl+u":
 		c.input, c.cursor = nil, 0
 	case "up", "down":
 		if len(c.suggest) > 0 {
 			c.suggestAt = (c.suggestAt + pick(name == "up", len(c.suggest)-1, 1)) % len(c.suggest)
+			return
+		}
+		if c.moveLine(pick(name == "up", -1, 1)) { // Within a message of several lines, first.
 			return
 		}
 		c.sentAt = max(0, min(len(c.sent), c.sentAt+pick(name == "up", -1, 1)))
@@ -465,6 +688,7 @@ func (a *app) chatKey(e *sessionEntry, ev *tcell.EventKey) {
 
 func (c *chat) insert(text string) {
 	r := []rune(strings.ReplaceAll(text, "\r", "\n"))
+	c.cutSel() // Typing over a selection replaces it.
 	c.input = slices.Insert(c.input, c.cursor, r...)
 	c.cursor += len(r)
 }
@@ -484,7 +708,7 @@ func (a *app) suggestFor(c *chat) {
 	w, start := c.word()
 	switch {
 	case strings.HasPrefix(w, "/") && start == 0:
-		for _, cmd := range c.commands {
+		for _, cmd := range slices.Concat(threadCommands, slices.DeleteFunc(slices.Clone(c.commands), func(c string) bool { return slices.Contains(threadCommands, c) })) {
 			if strings.HasPrefix(cmd, w[1:]) {
 				c.suggest = append(c.suggest, "/"+cmd)
 			}
@@ -534,70 +758,168 @@ func (a *app) setMode(e *sessionEntry, mode string) {
 func (a *app) chooseMode() {
 	e := a.sessions.cur
 	if a.curChat() == nil {
-		a.message = "Open a Claude Code chat in Orchestrator first."
+		a.message = "This thread is in its tool's own screen: use the tool's commands there."
 		return
 	}
 	a.switcher = &switcher{title: "Permission mode", labels: modes, pick: func(i int) { a.setMode(e, modes[i]) }}
 }
 
 func (a *app) chooseModel() {
-	e, c := a.sessions.cur, a.curChat()
-	if c == nil {
-		a.message = "Open a Claude Code chat in Orchestrator first."
+	if e := a.sessions.cur; e != nil && a.curChat() != nil {
+		a.chooseModelFor(e)
 		return
 	}
-	if len(c.models) == 0 {
-		a.message = "Claude Code hasn't said which models it has yet."
-		return
-	}
-	a.switcher = &switcher{title: "Model", labels: c.models, pick: func(i int) {
-		c.model, e.Model = c.models[i], c.models[i]
-		if c.drv != nil {
-			c.drv.SetModel(c.models[i])
-		}
-		a.saveSessions()
-	}}
+	a.message = "This thread is in its tool's own screen: use the tool's commands there."
 }
 
 func (a *app) chooseEffort() {
-	e, c := a.sessions.cur, a.curChat()
-	if c == nil {
-		a.message = "Open a Claude Code chat in Orchestrator first."
+	if e := a.sessions.cur; e != nil && a.curChat() != nil {
+		a.chooseEffortFor(e)
 		return
 	}
-	labels := slices.Clone(efforts)
-	labels[0] = "The tool's default"
-	a.switcher = &switcher{title: "Effort", labels: labels, pick: func(i int) {
-		if c.busy {
-			a.message = "Effort changes once this turn ends."
-			return
-		}
-		c.effort, e.Effort = efforts[i], efforts[i]
-		a.saveSessions()
-		a.restartChat(e) // Only a new start takes it.
-	}}
+	a.message = "This thread is in its tool's own screen: use the tool's commands there."
 }
 
-// toggleTerminal opens the shown thread in the tool's own screen, or back as a chat, on the same chat.
-func (a *app) toggleTerminal() {
-	e := a.sessions.cur
-	if e == nil || !a.aiMode || e.Harness != "Claude Code" {
-		a.message = "Only Claude Code threads open as a chat."
+// chatModels are the models a thread can switch to, with how each reads: the ones its tool reported,
+// or else the ones LazyCode knows for it.
+func (a *app) chatModels(e *sessionEntry) (ids, labels []string) {
+	c := e.chat
+	if len(c.models) > 0 {
+		ids = c.models
+		if len(c.labels) == len(c.models) {
+			return ids, c.labels
+		}
+	} else if e.Harness == "Claude Code" || a.pipe != nil {
+		ids = slices.DeleteFunc(a.providerModels(e.Harness), func(m string) bool { return m == "" })
+	}
+	for _, m := range ids {
+		labels = append(labels, a.modelLabel(e.Harness, m))
+	}
+	return ids, labels
+}
+
+func (a *app) chooseModelFor(e *sessionEntry) {
+	ids, labels := a.chatModels(e)
+	if len(ids) == 0 {
+		a.message = e.Harness + " hasn't said which models it has yet. /model <name> sets one by name."
 		return
 	}
-	if e.chat != nil && e.chat.busy {
-		a.message = "Wait for the turn to end, or interrupt it, first."
-		return
+	a.switcher = &switcher{title: "Model", labels: labels, pick: func(i int) { a.setChatModel(e, ids[i]) }}
+}
+
+// findModel is the model a name stands for: one of ids by its ID or how it reads ("opus 5.5",
+// "Sonnet-5"), or the name as it is, for the tool to take or refuse.
+func (a *app) findModel(e *sessionEntry, name string) string {
+	squash := func(s string) string {
+		return strings.NewReplacer(" ", "", "-", "", ".", "", "_", "").Replace(strings.ToLower(s))
 	}
-	e.stopChat()
-	if e.tab != nil {
-		if st, p := a.findTab(e.tab); st != nil {
-			a.removeTab(st, p, e.tab)
+	ids, labels := a.chatModels(e)
+	for i, id := range ids {
+		if squash(id) == squash(name) || i < len(labels) && squash(labels[i]) == squash(name) {
+			return id
 		}
 	}
-	e.Terminal = !e.Terminal
+	if e.Harness == "Claude Code" {
+		for _, m := range claudeModels {
+			if squash(m.label) == squash(name) || squash(strings.TrimPrefix(m.id, "claude-")) == squash(name) {
+				return m.id
+			}
+		}
+	}
+	return name
+}
+
+// setChatModel switches a thread's model, from its next message, and says so in the chat.
+func (a *app) setChatModel(e *sessionEntry, model string) {
+	c := e.chat
+	c.model, e.Model = model, model
+	if c.drv != nil {
+		c.drv.SetModel(model)
+	}
 	a.saveSessions()
-	a.openEntry(e)
+	c.items = append(c.items, &chatItem{kind: ciNote, text: "Model: " + a.modelLabel(e.Harness, model) + either(c.busy, ", from the next turn", "")})
+	c.scroll = 0
+}
+
+// chatEfforts are the efforts a thread's tool takes, "" for its default first.
+func (a *app) chatEfforts(e *sessionEntry) []string { return a.providerEfforts(e.Harness) }
+
+func (a *app) chooseEffortFor(e *sessionEntry) {
+	levels := a.chatEfforts(e)
+	labels := slices.Clone(levels)
+	for i, l := range labels {
+		if l == "" {
+			labels[i] = "The tool's default"
+		}
+	}
+	a.switcher = &switcher{title: "Effort", labels: labels, pick: func(i int) { a.setChatEffort(e, levels[i]) }}
+}
+
+// setChatEffort sets a thread's effort. Only a new start takes it, so the tool restarts on the same
+// conversation, once the turn working ends.
+func (a *app) setChatEffort(e *sessionEntry, effort string) {
+	c := e.chat
+	if c.busy {
+		a.message = "Effort changes once this turn ends: try again then."
+		return
+	}
+	c.effort, e.Effort = effort, effort
+	a.saveSessions()
+	c.items = append(c.items, &chatItem{kind: ciNote, text: "Effort: " + either(effort == "", "the tool's default", effort)})
+	c.scroll = 0
+	a.restartChat(e)
+}
+
+// threadOf is the thread a chat is of.
+func (a *app) threadOf(c *chat) *sessionEntry {
+	for _, e := range a.sessions.entries {
+		if e.chat == c {
+			return e
+		}
+	}
+	return nil
+}
+
+// threadCommands are the slash commands LazyCode answers itself, as `claude -p` doesn't take them.
+var threadCommands = []string{"model", "effort", "stats", "usage"}
+
+// threadCommand runs /model or /effort, with a name or level, or without one to pick from a list,
+// or /stats (or /usage), which drops the usage stats down.
+// It reports whether text was one of them.
+func (a *app) threadCommand(c *chat, text string) bool {
+	name, arg, _ := strings.Cut(text, " ")
+	arg = strings.TrimSpace(arg)
+	if !slices.Contains(threadCommands, strings.TrimPrefix(name, "/")) || !strings.HasPrefix(name, "/") {
+		return false
+	}
+	e := a.threadOf(c)
+	if e == nil {
+		return false
+	}
+	c.sent, c.sentAt = append(c.sent, text), len(c.sent)+1
+	switch name {
+	case "/stats", "/usage":
+		c.statsOpen, c.statsTop = true, 0
+	case "/model":
+		if arg == "" {
+			a.chooseModelFor(e)
+		} else {
+			a.setChatModel(e, a.findModel(e, arg))
+		}
+	case "/effort":
+		levels := a.chatEfforts(e)
+		switch {
+		case arg == "":
+			a.chooseEffortFor(e)
+		case arg == "default" || arg == "auto":
+			a.setChatEffort(e, "")
+		case slices.Contains(levels, strings.ToLower(arg)):
+			a.setChatEffort(e, strings.ToLower(arg))
+		default:
+			a.message = "Effort: one of " + strings.Join(slices.DeleteFunc(slices.Clone(levels), func(l string) bool { return l == "" }), ", ") + ", or default."
+		}
+	}
+	return true
 }
 
 // Drawing.
@@ -610,6 +932,7 @@ type chatLine struct {
 	text       string
 	style      tcell.Style
 	classes    []syntax.Class // Per rune, for code.
+	styles     []tcell.Style  // Per rune, for markdown and tool lines: over style and classes.
 	right      string         // Kept to the right edge, such as a tool's ✓.
 	rightStyle tcell.Style
 	fill       tcell.Color // A background behind the line: the user's own shade, or code's.
@@ -695,23 +1018,11 @@ func (a *app) chatLines(e *sessionEntry, c *chat, tool string, width int) []chat
 				mark, markStyle = pick(it.failed, "✗", "✓"), pick(it.failed, a.th.err, a.th.icon["green"])
 			}
 			it := it
-			text := pick(it.open || c.expandAll, "▾ ", "▸ ") + it.tool
-			if in := oneLine(it.input); in != "" {
-				text += "  " + in
-			}
-			out = append(out, chatLine{text: text, style: pick(it.failed, a.th.err, a.th.muted), right: mark, rightStyle: markStyle,
-				click: func() { it.open = !it.open }})
+			l := a.toolLine(it, it.open || c.expandAll)
+			l.right, l.rightStyle, l.click = mark, markStyle, func() { it.open = !it.open }
+			out = append(out, l)
 			if (it.open || c.expandAll) && it.result != "" { // Output reads as code, on code's shade.
-				lines := strings.Split(strings.TrimRight(it.result, "\n"), "\n")
-				out = append(out, chatLine{fill: a.th.code, inset: true})
-				for i, line := range lines {
-					if i == 20 {
-						out = append(out, chatLine{text: fmt.Sprintf(" … %d more lines", len(lines)-20), style: a.th.muted, fill: a.th.code, inset: true})
-						break
-					}
-					out = append(out, chatLine{text: " " + line, style: a.th.primary, fill: a.th.code, inset: true})
-				}
-				out = append(out, chatLine{fill: a.th.code, inset: true})
+				out = append(out, a.outputLines(it)...)
 			}
 		case ciApproval:
 			if it.answer != "" {
@@ -726,7 +1037,14 @@ func (a *app) chatLines(e *sessionEntry, c *chat, tool string, width int) []chat
 				out = append(out, a.questionLines(e, it, width)...)
 				break
 			}
-			add("", "◆ "+it.tool+" asks to run: "+it.input, a.th.icon["yellow"].Bold(true))
+			// The command, or what it works on, on code's shade, so it's read before it's allowed.
+			st := a.mdStyles(a.th.icon["yellow"].Bold(true))
+			var ask styled
+			ask.add("◆ "+it.tool+" asks to run: ", st.text)
+			ask.add(oneLine(it.input), st.code)
+			for _, part := range wrapStyled(ask, width) {
+				out = append(out, chatLine{text: string(part.text), styles: part.styles, style: st.text})
+			}
 			out = append(out, chatLine{text: "[y] Allow once   [a] Always   [n] Deny", style: a.th.accent})
 		case ciNote:
 			add("", it.text, a.th.muted)
@@ -738,76 +1056,9 @@ func (a *app) chatLines(e *sessionEntry, c *chat, tool string, width int) []chat
 		if len(out) > 0 {
 			out = append(out, chatLine{})
 		}
-		for i, line := range strings.Split(c.live, "\n") {
-			for j, part := range wrapText(line, width) {
-				out = append(out, chatLine{mark: pick(i == 0 && j == 0, "●", ""), markStyle: a.th.accent, text: part, style: a.th.primary})
-			}
-		}
-	}
-	return out
-}
-
-// markdown draws an answer: headings stand out, and fenced code is highlighted by its language.
-func (a *app) markdown(it *chatItem, width int) []chatLine {
-	lines := strings.Split(it.text, "\n")
-	if it.code == nil {
-		it.code = make([][]syntax.Class, len(lines))
-		for i := 0; i < len(lines); i++ {
-			lang, ok := strings.CutPrefix(strings.TrimSpace(lines[i]), "```")
-			if !ok {
-				continue
-			}
-			end := i + 1
-			for end < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[end]), "```") {
-				end++
-			}
-			if l := syntax.ForPath("x." + strings.TrimSpace(lang)); l != nil && lang != "" {
-				if hl, err := syntax.NewHighlighter(l); err == nil {
-					src := strings.Join(lines[i+1:end], "\n")
-					spans, _ := hl.Update([]byte(src))
-					hl.Close()
-					cur := syntax.NewCursor(spans)
-					offset := 0
-					for j := i + 1; j < end; j++ {
-						var classes []syntax.Class
-						for _, r := range lines[j] {
-							classes = append(classes, cur.At(offset))
-							offset += len(string(r))
-						}
-						offset++ // The line break.
-						it.code[j] = classes
-					}
-				}
-			}
-			i = end
-		}
-	}
-	var out []chatLine
-	inCode := false
-	first := true
-	for i, line := range lines {
-		at := len(out)
-		trimmed := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(trimmed, "```"): // The fence becomes the block's top, with its language, and its bottom.
-			inCode = !inCode
-			out = append(out, chatLine{text: pick(inCode, " "+strings.TrimSpace(strings.TrimPrefix(trimmed, "```")), ""), style: a.th.muted, fill: a.th.code, inset: true})
-		case inCode:
-			var classes []syntax.Class
-			if it.code[i] != nil {
-				classes = append([]syntax.Class{syntax.None}, it.code[i]...)
-			}
-			out = append(out, chatLine{text: " " + line, style: a.th.primary, classes: classes, fill: a.th.code, inset: true})
-		case strings.HasPrefix(trimmed, "#"):
-			out = append(out, chatLine{text: strings.TrimLeft(trimmed, "# "), style: a.th.accent})
-		default:
-			for _, part := range wrapText(line, width) {
-				out = append(out, chatLine{text: part, style: a.th.primary})
-			}
-		}
-		if first && len(out) > at {
-			out[at].mark, out[at].markStyle, first = "●", a.th.accent, false
-		}
+		// As markdown, like the answer it becomes, without highlighting code that's still arriving.
+		live := &chatItem{kind: ciText, text: c.live, code: make([][]syntax.Class, strings.Count(c.live, "\n")+1)}
+		out = append(out, a.markdown(live, width)...)
 	}
 	return out
 }
@@ -819,11 +1070,16 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 	focused := a.tabFocused && !a.drawerFocused()
 	// Bottom up: the line about the thread, the composer, then what's above it.
 	status := r.y + r.h - 1
-	inputLines := wrapText(strings.ReplaceAll(string(c.input), "\n", " ⏎ "), max(1, r.w-chatGutter-1))
-	if len(inputLines) > 6 {
-		inputLines = inputLines[len(inputLines)-6:]
+	// The composer's lines, laid out as the cursor and the mouse find them, up to 6 in sight.
+	inputW := max(1, r.w-chatGutter-1)
+	c.lines = wrapSpans(c.input, inputW)
+	cur := spanAt(c.lines, c.cursor)
+	rows := min(6, len(c.lines))
+	c.inTop = max(0, min(c.inTop, cur, len(c.lines)-rows))
+	if cur >= c.inTop+rows {
+		c.inTop = cur - rows + 1
 	}
-	composer := status - len(inputLines)
+	composer := status - rows
 	a.fillBorder(rect{r.x, composer - 1, r.w, 1}, pick(focused, a.th.borderFocus, a.th.border))
 	if label, colour := modeBadge(c.mode); colour != "" { // On the composer's edge, where it can't be missed.
 		label = " " + label + " · Shift+Tab "
@@ -842,6 +1098,12 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 		above = append(above, "✻ Working… Esc twice interrupts")
 	}
 	top := composer - 1 - len(above)
+	barY := -1
+	if c.turn > 0 || c.stats.Turns > 0 { // Usage, once there's a first message.
+		barY = composer - 2
+		top--
+		a.drawUsageBar(e, rect{r.x, barY, r.w, 1})
+	}
 	for i, s := range above {
 		style := pick(c.busy && i == len(above)-1, a.th.accent, a.th.muted)
 		if len(c.suggest) > 0 && i == c.suggestAt {
@@ -883,21 +1145,59 @@ func (a *app) drawChat(e *sessionEntry, r rect) {
 		}
 	}
 
-	// The composer.
-	for i, line := range inputLines {
-		a.put(r.x+1, composer+i, r.x+chatGutter, pick(i == 0, "❯", ""), pick(focused, a.th.accent, a.th.muted))
-		a.put(r.x+chatGutter, composer+i, maxX, line, a.th.primary)
+	// The composer, with what's selected on the selection's shade.
+	from, to, sel := c.selRange()
+	for i := 0; i < rows; i++ {
+		l := c.lines[c.inTop+i]
+		y := composer + i
+		a.put(r.x+1, y, r.x+chatGutter, pick(i == 0, pick(c.inTop == 0, "❯", "…"), ""), pick(focused, a.th.accent, a.th.muted))
+		x := r.x + chatGutter
+		for j := l.from; j < l.to && x < maxX; j++ {
+			ch := c.input[j]
+			if ch == '\n' {
+				continue
+			}
+			a.screen.SetContent(x, y, ch, nil, pick(sel && j >= from && j < to, a.th.active, a.th.primary))
+			x += max(1, runewidth.RuneWidth(ch))
+		}
+	}
+	if c.inTop+rows < len(c.lines) {
+		a.put(maxX-2, composer+rows-1, maxX, "↓", a.th.accent)
 	}
 	if len(c.input) == 0 {
 		a.put(r.x+chatGutter, composer, maxX, composerHint(c), a.th.muted)
 	}
-	a.hits = append(a.hits, hit{area: rect{r.x, composer - 1, r.w, len(inputLines) + 1}, click: func(int, int, tcell.ModMask) { a.tabFocused, a.sessions.inDrawer = true, false }})
+	// A click puts the cursor where it lands, a drag selects, and two clicks select a word, three all.
+	at := func(x, y int) int {
+		i := max(0, min(len(c.lines)-1, c.inTop+y-composer))
+		if y < composer && c.inTop > 0 { // Dragged above: the lines scroll down to it.
+			c.inTop--
+		}
+		return c.posAt(c.lines[i], x-r.x-chatGutter)
+	}
+	a.hits = append(a.hits, hit{area: rect{r.x, composer - 1, r.w, rows + 1}, click: func(x, y int, _ tcell.ModMask) {
+		a.tabFocused, a.sessions.inDrawer = true, false
+		if y < composer {
+			return
+		}
+		c.cursor = at(x, y)
+		c.anchor, c.selecting = c.cursor, false
+		switch a.mouse.clicks {
+		case 2:
+			c.selectWord()
+		case 3:
+			c.anchor, c.cursor, c.selecting = 0, len(c.input), len(c.input) > 0
+		}
+	}, drag: func(x, y int) {
+		c.cursor = at(x, y)
+		c.selecting = c.cursor != c.anchor
+	}})
 	if focused && a.overlayFree() {
-		before := strings.ReplaceAll(string(c.input[:c.cursor]), "\n", " ⏎ ")
-		w := runewidth.StringWidth(before)
-		width := max(1, r.w-chatGutter-1)
-		row := min(len(inputLines)-1, w/width)
-		a.screen.ShowCursor(r.x+chatGutter+w-row*width, composer+row)
+		l := c.lines[cur]
+		a.screen.ShowCursor(r.x+chatGutter+runewidth.StringWidth(strings.ReplaceAll(string(c.input[l.from:c.cursor]), "\n", "")), composer+cur-c.inTop)
+	}
+	if c.statsOpen && barY > r.y {
+		a.drawUsageStats(e, rect{r.x, r.y, r.w, barY - r.y}, barY)
 	}
 	a.drawChatStatus(c, rect{r.x, status, r.w, 1})
 }
@@ -917,7 +1217,12 @@ func (c *chat) place(total, h int) (first int) {
 // full the context is and the cost, and on the right the keys that change them.
 func (a *app) drawChatStatus(c *chat, r rect) {
 	maxX := r.x + r.w
-	model := " ✻ " + either(c.model == "", "Claude Code", c.model) + " "
+	tool := "Claude Code"
+	if e := a.threadOf(c); e != nil {
+		tool = e.Harness
+	}
+	// The model and the effort are always said, the tool's defaults too, so it's clear what's working.
+	model := either(r.w < 60, " ", " ✻ ") + either(c.model == "", tool+" · default model", a.modelLabel(tool, c.model)) + " "
 	x := a.put(r.x+1, r.y, maxX, model, a.pill("purple"))
 	a.hits = append(a.hits, hit{area: rect{r.x + 1, r.y, x - r.x - 1, 1}, click: func(int, int, tcell.ModMask) { a.chooseModel() }})
 	label, colour := modeBadge(c.mode)
@@ -925,33 +1230,19 @@ func (a *app) drawChatStatus(c *chat, r rect) {
 		label = c.mode
 	}
 	mx := x + 1
-	if colour == "" {
+	switch {
+	case colour == "" && r.w < 60: // Narrow, the plain default mode gives its room to the effort.
+	case colour == "":
 		x = a.put(x+1, r.y, maxX, label, a.th.muted)
-	} else {
+	default:
 		x = a.put(x+1, r.y, maxX, " "+label+" ", a.pill(colour))
 	}
 	a.hits = append(a.hits, hit{area: rect{mx, r.y, x - mx, 1}, click: func(int, int, tcell.ModMask) { a.chooseMode() }})
-	if c.effort != "" {
-		x = a.put(x, r.y, maxX, " · "+c.effort+" effort", a.th.muted)
-	}
-	if c.context > 0 {
-		window := max(c.window, 200000)
-		used := min(100, c.context*100/window)
-		x = a.put(x, r.y, maxX, " · ", a.th.muted)
-		wide := r.w >= 80 // A narrow line keeps the numbers and drops the meter and words.
-		if wide {
-			const cells = 8
-			full := (used*cells + 50) / 100
-			meter := pick(used < 60, a.th.icon["green"], pick(used < 85, a.th.icon["yellow"], a.th.icon["red"]))
-			x = a.put(x, r.y, maxX, strings.Repeat("━", full), meter)
-			x = a.put(x, r.y, maxX, strings.Repeat("─", cells-full)+" ", a.th.muted)
-		}
-		x = a.put(x, r.y, maxX, fmt.Sprintf("%d%% of %s", used, tokens(window))+pick(wide, " context", ""), a.th.muted)
-	}
-	if c.cost > 0 {
-		x = a.put(x, r.y, maxX, fmt.Sprintf(" · $%.2f", c.cost), a.th.muted)
-	}
-	hints := fitHints("Shift+Tab mode   Ctrl+O tool output   ◆ menu: model, effort, undo", maxX-x-4)
+	ex := x
+	x = a.put(x, r.y, maxX, either(colour == "" && r.w < 60, "· ", " · "), a.th.muted) // Right after the model's pill, its own space is enough.
+	x = a.put(x, r.y, maxX, either(c.effort == "", "default", c.effort)+" effort", pick(c.effort == "", a.th.muted, a.th.accent))
+	a.hits = append(a.hits, hit{area: rect{ex, r.y, x - ex, 1}, click: func(int, int, tcell.ModMask) { a.chooseEffort() }})
+	hints := fitHints("/model /effort   Shift+Tab mode   Ctrl+O tool output   ◆ menu: undo", maxX-x-4)
 	a.put(maxX-1-runewidth.StringWidth(hints), r.y, maxX, hints, a.th.muted)
 }
 
@@ -981,7 +1272,19 @@ func (a *app) drawChatLines(lines []chatLine, area rect, first int) {
 			textMax = rx - 2
 		}
 		x := area.x + chatGutter
-		if l.classes == nil {
+		if l.styles != nil {
+			for j, ch := range []rune(l.text) {
+				if x >= textMax {
+					break
+				}
+				style := l.style
+				if j < len(l.styles) {
+					style = l.styles[j]
+				}
+				a.screen.SetContent(x, y, ch, nil, on(style))
+				x += max(1, runewidth.RuneWidth(ch))
+			}
+		} else if l.classes == nil {
 			a.put(x, y, textMax, l.text, on(l.style))
 		} else {
 			for j, ch := range []rune(l.text) {

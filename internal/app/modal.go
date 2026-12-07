@@ -29,7 +29,6 @@ type modal struct {
 	sel, top  int
 	filter    string
 	filtered  bool                     // Typing narrows the rows.
-	compact   bool                     // No blank rows between options.
 	bar       int                      // 1 + the menu bar name that opened it, so that Left and Right go on along the bar.
 	escCloses bool                     // Esc closes even with something typed, where it would first clear it.
 	labelOnly bool                     // The filter reads the labels alone, not the values beside them.
@@ -73,9 +72,13 @@ func (m *modal) rows() []modalRow {
 	if m.filter == "" {
 		return rows
 	}
-	needle := strings.ToLower(m.filter)
+	words := strings.Fields(strings.ToLower(m.filter)) // Each word anywhere, so "git push" finds "Git: Push".
+	has := func(text string) bool {
+		text = strings.ToLower(text)
+		return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) })
+	}
 	return slices.DeleteFunc(rows, func(r modalRow) bool {
-		return !strings.Contains(strings.ToLower(r.label), needle) && (m.labelOnly || !strings.Contains(strings.ToLower(r.value), needle)) // So a key can be looked up.
+		return !has(r.label) && (m.labelOnly || !has(r.value)) // So a key can be looked up.
 	})
 }
 
@@ -196,12 +199,13 @@ func (a *app) handleModalKey(ev *tcell.EventKey) {
 			b.run()
 			return
 		}
+		space := ev.Rune() == ' ' && !(m.filtered && m.filter != "") // Once typing, a space is part of the filter.
 		switch {
 		case row.input != nil:
 			*row.input += string(ev.Rune())
-		case ev.Rune() == ' ' && row.change != nil:
+		case space && row.change != nil:
 			row.change(1)
-		case ev.Rune() == ' ' && row.run != nil:
+		case space && row.run != nil:
 			row.run()
 		case m.filter == "" && hotRow(rows, ev.Rune()) != nil:
 			hotRow(rows, ev.Rune()).run()
@@ -278,41 +282,59 @@ func (a *app) modalRule(x0, y, bw int) {
 	a.screen.SetContent(x0+bw-1, y, '┤', nil, a.th.borderFocus)
 }
 
-// gapBefore is the blank rows above row i. A section gets one above its header and stays tight below
-// it. Lines of plain text stay together as a paragraph. gap is what's left between options.
-func gapBefore(rows []modalRow, i, gap int) int {
+// The spacing is the same in every window: options sit one under the other, a section gets one blank
+// row above its name, and a note gets one above and below it, as a paragraph of its own. It doesn't
+// change with the terminal's size: a list that doesn't fit scrolls.
+
+// isNote is a row of plain text, which wraps to the window's width rather than being cut.
+func (r modalRow) isNote() bool {
+	return !r.header && !r.pickable() && r.value == "" && r.prefix == "" && len(r.swatches) == 0
+}
+
+// gapBefore is the blank rows above row i.
+func gapBefore(rows []modalRow, i int) int {
 	switch {
 	case rows[i].header:
 		return 1
-	case rows[i-1].header, !rows[i].pickable() && !rows[i-1].pickable():
+	case rows[i-1].header:
 		return 0
+	case rows[i].isNote() != rows[i-1].isNote():
+		return 1
 	}
-	return gap
+	return 0
+}
+
+// rowHeight is the screen rows a row takes in a window whose text is width columns wide.
+func rowHeight(r modalRow, width int) int {
+	if !r.isNote() {
+		return 1
+	}
+	return max(1, len(wrapText(r.label, max(1, width))))
 }
 
 // rowsHeight is how many screen rows it takes to draw rows from and to, both included.
-func rowsHeight(rows []modalRow, from, to, gap int) int {
+func rowsHeight(rows []modalRow, from, to, width int) int {
 	n := 0
 	for i := from; i <= to && i < len(rows); i++ {
-		n++
+		n += rowHeight(rows[i], width)
 		if i > from {
-			n += gapBefore(rows, i, gap)
+			n += gapBefore(rows, i)
 		}
 	}
 	return n
 }
 
-// drawModals draws the top window. The ones under it wait, and clicks can't reach them. The spacing
-// goes first when the window is short: the gaps between options if the list wouldn't fit with them, and
-// the padding and rules on a very small terminal.
+// drawModals draws the top window. The ones under it wait, and clicks can't reach them. On a very small
+// terminal the padding and rules go, so the list keeps its room.
 func (a *app) drawModals(w, h int) {
 	m := a.modals[len(a.modals)-1]
 	rows := m.rows()
 	bw := max(1, min(m.width, w-4))
+	textW := bw - 6 // The border, the ❯ column and a space each side.
 	roomy := h >= 14
 	extra := 3 // Border and hint.
 	if roomy {
-		extra += 2 // Padding under the title, and the rule over the hint.
+		extra += 3 // A blank row over the list and under it, and the rule over the hint.
 	}
 	if m.filtered {
 		extra++
@@ -326,14 +348,7 @@ func (a *app) drawModals(w, h int) {
 			extra++ // The rule under them.
 		}
 	}
-	gap := 1
-	if m.compact {
-		gap = 0
-	}
-	if rowsHeight(rows, 0, len(rows)-1, gap) > h-2-extra {
-		gap = 0
-	}
-	bh := max(3, min(max(1, rowsHeight(rows, 0, len(rows)-1, gap))+extra, h-2))
+	bh := max(3, min(max(1, rowsHeight(rows, 0, len(rows)-1, textW))+extra, h-2))
 	x0, y0 := (w-bw)/2, max(0, (h-bh)/2)
 	a.frame(rect{x0, y0, bw, bh}, a.th.borderFocus)
 	a.hits = append(a.hits[:0], hit{area: rect{0, 0, w, h}, click: func(int, int, tcell.ModMask) {
@@ -385,6 +400,7 @@ func (a *app) drawModals(w, h int) {
 	if roomy {
 		bottom--
 		a.modalRule(x0, bottom, bw)
+		bottom-- // The blank row under the list, to match the one over it.
 	}
 	shown := max(0, bottom-y)
 	if m.sel < m.top {
@@ -393,7 +409,7 @@ func (a *app) drawModals(w, h int) {
 			m.top--
 		}
 	}
-	for m.top < m.sel && rowsHeight(rows, m.top, m.sel, gap) > shown {
+	for m.top < m.sel && rowsHeight(rows, m.top, m.sel, textW) > shown {
 		m.top++
 	}
 	if len(rows) == 0 {
@@ -402,18 +418,19 @@ func (a *app) drawModals(w, h int) {
 	last := m.top - 1
 	for i := m.top; i < len(rows); i++ {
 		if i > m.top {
-			y += gapBefore(rows, i, gap)
+			y += gapBefore(rows, i)
 		}
-		if y >= bottom {
+		rh := rowHeight(rows[i], textW)
+		if y+rh > bottom {
 			break
 		}
-		a.drawModalRow(m, rows[i], i, rect{x0 + 1, y, bw - 2, 1})
-		y++
+		a.drawModalRow(m, rows[i], i, rect{x0 + 1, y, bw - 2, rh})
+		y += rh
 		last = i
 	}
 	if roomy && (m.top > 0 || last < len(rows)-1) { // Say that there's more, on the rule under the list.
 		more := either(m.top > 0, fmt.Sprintf(" ↑ %d", m.top), "") + either(last < len(rows)-1, fmt.Sprintf(" ↓ %d", len(rows)-1-last), "") + " more "
-		a.put(x0+bw-2-runewidth.StringWidth(more), bottom, x0+bw-1, more, a.th.accent)
+		a.put(x0+bw-2-runewidth.StringWidth(more), bottom+1, x0+bw-1, more, a.th.accent)
 	}
 	a.put(x0+2, y0+bh-2, maxX, m.hint, a.th.muted)
 }
@@ -445,6 +462,14 @@ func (a *app) drawModalRow(m *modal, row modalRow, i int, r rect) {
 		end := a.put(r.x+1, y, maxX, row.label, a.th.icon["cyan"].Bold(true))
 		if end+1 < maxX {
 			a.fillLine(rect{end + 1, y, maxX - end - 1, 1}, a.th.muted)
+		}
+		return
+	}
+	if row.isNote() {
+		for k, line := range wrapText(row.label, max(1, r.w-4)) {
+			if k < r.h {
+				a.put(r.x+3, y+k, maxX, line, a.th.muted)
+			}
 		}
 		return
 	}
@@ -543,10 +568,15 @@ func (a *app) setConfig(table, key, value string) {
 	a.loadSettings()
 }
 
+// askBeforeLabel is how the ask_before setting reads.
+func askBeforeLabel(v string) string {
+	return either(v == "all", "every command", "risky commands only")
+}
+
 func onOff(on bool) string { return either(on, "✓ On", "○ Off") }
 
 // cycle returns the choice delta steps from current, going round.
-func cycle(choices []string, current string, delta int) string {
+func cycle[T comparable](choices []T, current T, delta int) T {
 	return choices[(slices.Index(choices, current)+delta+len(choices))%len(choices)]
 }
 
@@ -583,6 +613,10 @@ func (a *app) openSettingsMenu() {
 			{label: "Appearance", header: true},
 			{label: "Themes…", value: a.cfg.UI.Theme, run: open("app.themes")},
 			{label: "Icons, sidebar and text…", run: open("app.appearance")},
+			{label: "AI threads", header: true},
+			{label: "Ask before running", value: "‹ " + askBeforeLabel(a.cfg.Sessions.AskBefore) + " ›", change: func(int) {
+				a.setConfig("sessions", "ask_before", fmt.Sprintf("%q", either(a.cfg.Sessions.AskBefore == "all", "risky", "all")))
+			}},
 			{label: "Keys and plugins", header: true},
 			{label: "Shortcuts…", value: a.keyFor("app.shortcuts"), run: open("app.shortcuts")},
 			{label: "Plugins…", run: open("app.plugins")},
@@ -1064,7 +1098,7 @@ func (a *app) openFolderBrowser(title, confirm, start string, done func(path str
 		}
 		return root
 	}
-	m = &modal{title: title, width: 72, compact: true,
+	m = &modal{title: title, width: 72,
 		hint: "↑↓ move   → open   ← close or up   Enter open or close",
 		buttons: []modalButton{
 			{label: confirm, key: 's', run: func() {

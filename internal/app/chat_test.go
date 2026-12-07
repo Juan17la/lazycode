@@ -8,7 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
+	"github.com/Juan17la/lazycode/internal/agent"
+	"github.com/Juan17la/lazycode/internal/session"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -72,8 +76,8 @@ func runFakeClaude() {
 			say(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"approved done"}]}}`)
 			say(`{"type":"result","subtype":"success","total_cost_usd":0.5}`)
 		case m.Type == "user" && m.Message.Content == "approve":
-			say(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make test"}}]}}`)
-			say(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"make test"}}}`)
+			say(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"rm -rf build"}}]}}`)
+			say(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf build"}}}`)
 		case m.Type == "user" && m.Message.Content == "slow":
 			say(`{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"thinking hard"}}}`)
 		case m.Type == "user" && strings.HasPrefix(m.Message.Content, "You are implementation agent"): // Asks first, as a real one does.
@@ -91,22 +95,40 @@ func runFakeClaude() {
 	os.Exit(0)
 }
 
+// openChat opens a pipeline's agent as a Claude Code chat, the one thread that's shown as a chat.
+func (u *ui) openChat(a *app) {
+	u.t.Helper()
+	done := make(chan bool)
+	a.post(func() {
+		h, _ := a.harness("Claude Code")
+		id, _ := session.NewID()
+		e := &sessionEntry{Session: session.Session{ID: id, Name: "Pipeline test", Harness: "Claude Code", Dir: u.dir, Created: time.Now(), Pipeline: "pipeline"}}
+		if a.startThread(e, h) {
+			a.sessions.entries = append(a.sessions.entries, e)
+			a.selectEntry(e)
+		}
+		close(done)
+	})
+	<-done
+	u.wait("Ask, @ for a file")
+}
+
 func TestNativeChat(t *testing.T) {
-	u := withTool(t, "claude", nil)
-	u.alt('a')
-	u.press("n")
-	u.wait("Start a session")
-	u.press("Claude Code")
-	u.key(tcell.KeyEnter)
-	u.wait("fake-model  default")
+	u, a := withToolApp(t, "claude", nil)
+	u.openChat(a)
+	u.wait("fake-model · default effort") // The model and the effort, the default too.
 	u.wait("Ask, @ for a file")
 
 	u.sendLine("hello") // Into the composer, and the answer in the chat.
 	u.wait("echo: hello")
-	u.wait("25% of 200K · $0.25")
+	u.wait("25% context · $0.25 · 1 turn") // The usage bar, once there's a first message.
+	u.sendLine("/stats")                   // Drops the usage down, and Esc puts it away.
+	u.wait("Usage · Esc closes")
+	u.wait("This thread · Claude Code")
+	u.key(tcell.KeyEscape)
 
 	u.sendLine("approve")
-	u.wait("Bash asks to run: make test")
+	u.wait("Bash asks to run: rm -rf build")
 	u.press("y")
 	u.wait("approved done")
 	u.wait("Allowed once")
@@ -133,16 +155,12 @@ func TestNativeChat(t *testing.T) {
 }
 
 func TestChatChanges(t *testing.T) {
-	u := withTool(t, "claude", nil)
+	u, a := withToolApp(t, "claude", nil)
 	file := t.TempDir() + "/notes.txt"
 	if err := os.WriteFile(file, []byte("one\ntwo\nthree\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	u.alt('a')
-	u.press("n")
-	u.wait("Start a session")
-	u.press("Claude Code")
-	u.key(tcell.KeyEnter)
+	u.openChat(a)
 	u.wait("Ask, @ for a file")
 
 	u.sendLine("edit " + file)
@@ -163,7 +181,7 @@ func TestChatChanges(t *testing.T) {
 	u.sendLine("why upper case?")
 	u.wait("Sent.")
 	u.key(tcell.KeyEsc) // Back to the chat, where the comment went with its line.
-	u.wait("notes.txt, line 2:")
+	u.wait(", line 2:") // The path before it wraps, wherever its length says.
 	u.wait("+TWO")
 	u.wait("echo: About")
 
@@ -183,7 +201,7 @@ func TestChatChanges(t *testing.T) {
 
 func TestParallelThreads(t *testing.T) {
 	gitEnv(t)
-	u := withTool(t, "claude", map[string]string{"a.txt": "a\n"})
+	u := withTool(t, "plain", map[string]string{"a.txt": "a\n"})
 	u.git("init", "-q")
 	u.git("add", ".")
 	u.git("commit", "-q", "-m", "first")
@@ -195,13 +213,14 @@ func TestParallelThreads(t *testing.T) {
 	u.wait("Branch for the worktree:")
 	u.key(tcell.KeyEnter)
 	u.wait("⎇ lazycode/claude-code-1")
-	u.wait("Ask, @ for a file")
+	u.wait("tool args: --session-id") // In Claude Code's own screen.
 	wt := filepath.Join(filepath.Dir(u.dir), filepath.Base(u.dir)+".worktrees", "lazycode-claude-code-1")
 	if _, err := os.Stat(filepath.Join(wt, "a.txt")); err != nil {
 		t.Fatal("no worktree:", err)
 	}
 
-	u.alt('t') // The thread's terminal, in its folder.
+	u.clickOn("◆") // The thread's terminal, in its folder: Alt+T goes to the tool in its screen.
+	u.clickOn("Thread Terminal")
 	u.wait("Terminal · ")
 	u.sendLine("pwd")
 	u.wait(filepath.Base(wt))
@@ -227,12 +246,8 @@ func TestParallelThreads(t *testing.T) {
 }
 
 func TestChatQuestions(t *testing.T) {
-	u := withTool(t, "claude", nil)
-	u.alt('a')
-	u.press("n")
-	u.wait("Start a session")
-	u.press("Claude Code")
-	u.key(tcell.KeyEnter)
+	u, a := withToolApp(t, "claude", nil)
+	u.openChat(a)
 	u.wait("Ask, @ for a file")
 
 	u.sendLine("ask")
@@ -299,27 +314,61 @@ func TestChatShadesMessagesAndCode(t *testing.T) {
 }
 
 func TestThreadHeaderButtons(t *testing.T) {
-	u := withTool(t, "claude", nil)
+	u, a := withToolApp(t, "claude", nil)
 	u.screen.SetSize(170, 45)
-	u.alt('a')
-	u.clickOn("✚ New thread")
-	u.wait("Start a session")
-	u.press("Claude Code")
-	u.key(tcell.KeyEnter)
+	u.openChat(a)
 	u.wait("fake-model")
 
 	u.clickOn("× Close") // Asleep, and off the screen, but still on the list.
 	u.wait("Closed ")
 	u.wait("No thread open. Pick one from the list")
 
-	u.clickOn("⛓ Pipeline")
-	u.wait("Setting up in")
+	u.clickOn("⛓ Pipeline ") // The header's button, not the sidebar's tab.
+	u.wait("⛓ New pipeline")
 	u.alt('q') // Alt+Q closes what's open here, as its × does.
-	u.waitGone("Setting up in")
+	u.waitGone("⛓ New pipeline")
 
 	u.screen.SetSize(80, 25) // Narrow: the buttons shrink to their icons, and still work.
 	u.post(tcell.NewEventResize(80, 25))
-	u.waitGone("✚ New thread") // The sidebar's ⛓ Pipeline stays.
-	u.clickOn(" ⛓ ")
+	u.waitGone("✚ New thread")
+	u.clickOn("⛓  ") // The header's, not the sidebar's tab.
 	u.wait("◇ Plan")
+}
+
+// An agent the pipeline no longer needs has its tool stopped, for its memory, and keeps its chat. What's
+// sent to it starts the tool again on the same conversation.
+func TestParkedChatKeepsItsChatAndStartsAgain(t *testing.T) {
+	u, a := withToolApp(t, "claude", nil)
+	u.openChat(a)
+	u.sendLine("hello")
+	u.wait("echo: hello")
+	var drv agent.Driver
+	u.onUI(a, func() {
+		e := a.sessions.cur
+		drv = e.chat.drv
+		e.parkChat()
+		if e.chat.drv != nil || e.status != session.Sleeping {
+			t.Errorf("still running: %v %v", e.chat.drv, e.status)
+		}
+	})
+	u.waitGone("stopped.") // The stopped tool's exit isn't shown as a crash.
+	u.sendLine("again")
+	u.wait("echo: again")
+	u.wait("echo: hello") // The same chat.
+	u.onUI(a, func() {
+		if d := a.sessions.cur.chat.drv; d == nil || d == drv {
+			t.Error("not started again")
+		}
+	})
+}
+
+func TestToolOutputIsClipped(t *testing.T) {
+	big := strings.Repeat("é", maxResult)
+	got := clip(big)
+	if len(got) > maxResult+64 || !strings.HasSuffix(got, "KB more, not kept") || !utf8.ValidString(got) {
+		t.Fatalf("clipped to %d bytes: %q", len(got), got[len(got)-40:])
+	}
+	if clip("short") != "short" {
+		t.Fatal("clipped a short one")
+	}
 }

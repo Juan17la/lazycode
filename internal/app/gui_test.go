@@ -235,7 +235,7 @@ func TestThemesMenuPreviewsAndGoesBack(t *testing.T) {
 func TestShortcutsMenuChangesAKey(t *testing.T) {
 	u := start(t, map[string]string{"a.txt": "one\n"})
 	u.wait("a.txt")
-	u.key(tcell.KeyF1)
+	u.alt('k')
 	u.wait("Shortcuts")
 	u.press("Files")
 	u.key(tcell.KeyEnter)
@@ -244,6 +244,33 @@ func TestShortcutsMenuChangesAKey(t *testing.T) {
 	u.wait("Files is now " + prettyKey("alt+j", runtime.GOOS)) // Ctrl+K J on macOS.
 	if _, err := os.Stat(settingsFile(t, "keys.toml")); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestPaletteFindsAndRunsACommand(t *testing.T) {
+	u := start(t, map[string]string{"a.txt": "one\n"})
+	u.wait("a.txt")
+	u.key(tcell.KeyF1)
+	u.wait("Enter run")
+	u.press("keyboard short") // Words in any order and part words, as in VS Code.
+	u.key(tcell.KeyEnter)
+	u.wait("Enter change the key")
+	u.key(tcell.KeyEsc)
+	u.waitGone("Enter change the key")
+}
+
+func TestPaletteListsEachCommandOnce(t *testing.T) {
+	labels, actions := map[string]bool{}, map[string]bool{}
+	for _, item := range paletteItems() {
+		if labels[item.label] {
+			t.Errorf("%q is listed twice", item.label)
+		}
+		labels[item.label], actions[item.action] = true, true
+	}
+	for _, entry := range keymap.Catalog {
+		if !actions[entry.Action] {
+			t.Errorf("%s isn't in the palette", entry.Action)
+		}
 	}
 }
 

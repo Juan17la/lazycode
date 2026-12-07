@@ -124,3 +124,45 @@ func TestPinnedThreadsComeFirst(t *testing.T) {
 		t.Fatalf("pinned isn't first: %+v", rows)
 	}
 }
+
+func TestAIModeComesBackToThePipeline(t *testing.T) {
+	u := withTool(t, "stay", map[string]string{"a.txt": "x"})
+	u.startFake()
+	u.wait("Threads")
+	u.clickOn("⛓ Pipes")
+	u.clickOn("✚ Pipeline") // Shown in place of the thread.
+	u.wait("⛓ New pipeline")
+	u.alt('a')
+	u.wait("Editor")
+	u.alt('a') // Back to the pipeline, not the thread used last.
+	u.wait("⛓ New pipeline")
+	u.waitGone("tool args:")
+}
+
+func TestAIModeComesBackToTheThreadAfterATerminal(t *testing.T) {
+	u := withTool(t, "stay", nil)
+	u.startFake()
+	u.sendLine("hello")
+	u.wait("got: hello")
+	u.alt('a')
+	u.wait("Editor")
+	tool, _ := os.Executable()
+	name := strings.TrimSuffix(filepath.Base(tool), filepath.Ext(tool))
+	u.run("term " + tool) // A terminal in Code makes a shell the shown one, in AI mode.
+	u.wait("❯ " + name)
+	u.alt('a')
+	u.wait("got: hello") // The thread that was left.
+}
+
+func TestAIModeFirstTimeShowsTheLastThread(t *testing.T) {
+	u := withTool(t, "stay", nil)
+	u.startFake()
+	u.key(tcell.KeyCtrlBackslash)
+	time.Sleep(quietPeriod + 100*time.Millisecond) // So that it doesn't look busy.
+	u.run("q")
+	u.quit()
+
+	later := launch(t, u.dir)
+	later.alt('a') // Nothing was shown in this run yet, so the thread used last, asleep.
+	later.wait("Fake 1 is asleep")
+}
