@@ -199,13 +199,7 @@ func (a *app) forkRow(row aiRow) {
 	if !inDir(a.dirPath(), dir) {
 		a.moveToPath(dir)
 	}
-	started := false
-	if a.native(e) {
-		started = a.startChat(e, h, id)
-	} else {
-		started = a.launch(e, h, h.Fork(id, newID), false)
-	}
-	if started {
+	if a.launch(e, h, h.Fork(id, newID), false) {
 		a.sessions.entries = append(a.sessions.entries, e)
 		a.sessions.past = nil
 		a.saveSessions()
@@ -260,7 +254,6 @@ func (a *app) searchThreads() {
 }
 
 func (a *app) selectPast(p *session.Past) {
-	a.setTab(tabThreads)
 	if i := slices.IndexFunc(a.aiRows(), func(r aiRow) bool { return r.past == p }); i >= 0 {
 		a.sessions.sel = i
 	}
@@ -271,7 +264,7 @@ func (a *app) drawPast(content rect) {
 	s := &a.sessions
 	content = readable(content)
 	maxX := content.x + content.w
-	lines := a.chatLines(nil, s.pastChat, strings.ToLower(strings.Fields(s.past.Harness)[0]), max(10, content.w-chatGutter-3))
+	lines := a.chatLines(s.pastChat, max(10, content.w-chatGutter-3))
 	rows := max(1, content.h-2)
 	s.scroll = max(0, min(s.scroll, len(lines)-rows))
 	a.drawChatLines(lines, rect{content.x, content.y, content.w, rows}, s.scroll)

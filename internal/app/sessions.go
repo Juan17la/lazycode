@@ -35,9 +35,7 @@ const (
 type sessionEntry struct {
 	session.Session
 	isShell     bool
-	tab         *tabItem  // Nil while it's sleeping, or shown as a chat.
-	chat        *chat     // A native thread's, while it runs (O3).
-	lean        []string  // A pipeline agent's arguments that keep its context small, if any.
+	tab         *tabItem  // Nil while it's sleeping.
 	drawer      *term.Tab // The thread's terminal, in a drawer (O5).
 	drawerOn    bool
 	drawerW     int
@@ -57,15 +55,11 @@ type sessionEntry struct {
 // sessionList is the AI sessions view's state. The tests replace its functions, so that they don't
 // show real notifications or wait for real CPU use.
 type sessionList struct {
-	entries  []*sessionEntry
-	sel      int // A row of aiRows.
-	tab      int // The sidebar's tab, Threads or Pipelines, and where each had its selection.
-	tabSel   [2]int
-	paused   []pausedPipe // The paused pipelines saved, as last read.
-	pausedAt time.Time
-	folded   map[string]bool // Folded groups in the tree, by row key.
-	cur      *sessionEntry   // The one AI mode shows, and comes back to.
-	path     string
+	entries []*sessionEntry
+	sel     int             // A row of aiRows.
+	folded  map[string]bool // Folded groups in the tree, by row key.
+	cur     *sessionEntry   // The one AI mode shows, and comes back to.
+	path    string
 	// History (O2): past sessions, and the one shown read only in the main area instead of cur.
 	history     []session.Past
 	histReading bool
@@ -92,8 +86,8 @@ func (a *app) loadSessions() {
 		a.message = err.Error() // Losing this only loses the list (doc 08).
 	}
 	for _, one := range saved {
-		if strings.HasPrefix(one.Name, "Pipeline ") && one.Approve == permCustom && one.Pipeline == "" {
-			one.Pipeline, one.PipeTitle = "old", "Earlier pipelines" // Agents saved before they were tagged.
+		if one.Pipeline != "" || one.Headless {
+			continue // Agents of the removed pipelines, and chats: the tools still have them, in History.
 		}
 		s.entries = append(s.entries, &sessionEntry{Session: one})
 	}
@@ -126,15 +120,11 @@ func (a *app) harness(name string) (session.Harness, bool) {
 
 // aiRow is one line of the AI tree: a project, a folder, or a session (with e set).
 type aiRow struct {
-	key    string // Folds the group: "p:" and the project's name, or "d:" and the folder.
-	label  string
-	depth  int
-	e      *sessionEntry
-	past   *session.Past // A History row.
-	change *changedFile  // A Changes row (O4).
-	todo   *todo         // A Todo row.
-	pipe   *pipeRef      // A row of the current pipeline, in the Pipelines tab.
-	paused *pausedPipe   // A paused pipeline saved for another folder.
+	key   string // Folds the group: "p:" and the project's name, or "d:" and the folder.
+	label string
+	depth int
+	e     *sessionEntry
+	past  *session.Past // A History row.
 }
 
 // threadRowsAll is the Threads tab's tree: every project's sessions, not shells, which stay in Code, under the folder each tool was opened in, newest
@@ -205,7 +195,6 @@ func (a *app) threadRowsAll() []aiRow {
 			}
 		}
 	}
-	rows = append(rows, a.threadRows()...)
 	return append(rows, a.historyRows()...)
 }
 
@@ -221,7 +210,6 @@ func (a *app) selected(rows []aiRow) (aiRow, bool) {
 
 // selectEntry moves the tree's selection to a session, unfolding the tree if it's folded away.
 func (a *app) selectEntry(e *sessionEntry) {
-	a.pickTab(e)
 	for range 2 {
 		if i := slices.IndexFunc(a.aiRows(), func(r aiRow) bool { return r.e == e }); i >= 0 {
 			a.sessions.sel = i
@@ -234,7 +222,7 @@ func (a *app) selectEntry(e *sessionEntry) {
 // selectASession moves the tree's selection off a heading, to the shown session or else the first.
 func (a *app) selectASession() {
 	rows := a.aiRows()
-	if row, ok := a.selected(rows); !ok || row.e != nil || a.sessions.tab != tabThreads {
+	if row, ok := a.selected(rows); !ok || row.e != nil {
 		return
 	}
 	if e := a.sessions.cur; e != nil && slices.ContainsFunc(rows, func(r aiRow) bool { return r.e == e }) {
@@ -429,15 +417,8 @@ func (a *app) nextName(tool string) string {
 	}
 }
 
-// startThread runs a new thread: as a chat for a pipeline's agent, or else in the tool's screen.
+// startThread runs a new thread in the tool's screen.
 func (a *app) startThread(e *sessionEntry, h session.Harness) bool {
-	if a.native(e) {
-		if _, err := exec.LookPath(h.Command); err != nil {
-			a.message = h.Name + " isn't installed: can't find " + h.Command
-			return false
-		}
-		return a.startChat(e, h, "")
-	}
 	return a.launch(e, h, h.ArgsTool(e.ID, e.toolID(h), false), false)
 }
 
@@ -474,17 +455,8 @@ func (a *app) launch(e *sessionEntry, h session.Harness, args []string, resume b
 // switches there first (doc 10).
 func (a *app) openEntry(e *sessionEntry) {
 	a.enterOrchestrator()
-	if e.Pipeline == "" {
-		a.setTab(tabThreads)
-	}
 	if !inDir(a.dirPath(), e.home()) {
 		a.moveToPath(e.home())
-	}
-	if e.chat != nil {
-		e.Used, a.sessions.cur, a.sessions.past = time.Now(), e, nil
-		a.tabFocused = true
-		a.saveSessions()
-		return
 	}
 	if e.tab != nil {
 		st, p := a.findTab(e.tab)
@@ -500,15 +472,6 @@ func (a *app) openEntry(e *sessionEntry) {
 	h, ok := a.harness(e.Harness)
 	if !ok {
 		a.message = e.Harness + " isn't in the tool list any more, so " + e.Name + " can't start."
-		return
-	}
-	if a.native(e) {
-		if _, err := exec.LookPath(h.Command); err != nil {
-			a.message = h.Name + " isn't installed: can't find " + h.Command
-			return
-		}
-		a.startChat(e, h, "")
-		a.saveSessions()
 		return
 	}
 	resume := e.resumes(h) // Without resume fields, or a session the tool never saved, it starts afresh (Q-59).
@@ -547,14 +510,7 @@ func (a *app) doInSessionsView(action string) bool {
 	rows := a.aiRows()
 	s := &a.sessions
 	row, ok := a.selected(rows)
-	if s.tab == tabPipelines && a.doInPipelines(action, rows, row, ok) {
-		return true
-	}
 	switch action {
-	case "sidebar.tab":
-		a.setTab(1 - s.tab)
-	case "session.show":
-		a.toggleShown(row, ok)
 	case "tree.up":
 		s.sel = max(0, s.sel-1)
 	case "tree.down":
@@ -568,9 +524,6 @@ func (a *app) doInSessionsView(action string) bool {
 			a.showPast(row.past)
 		case row.e != nil:
 			a.openEntry(row.e)
-		case row.change != nil:
-			a.openDiff(row.change)
-		case row.todo != nil:
 		default:
 			a.fold(row.key, !a.isFolded(row.key))
 		}
@@ -660,11 +613,6 @@ func (a *app) renameInPanel() bool {
 // chat is still in the tool.
 func (a *app) hideEntry(e *sessionEntry) {
 	s := &a.sessions
-	if a.inRunningPipe(e) {
-		a.message = e.Name + " is working for the running pipeline: stop it first (x on its page)."
-		return
-	}
-	a.pipeForget(e)
 	if e.Past {
 		e.Hidden = true
 	} else {
@@ -673,7 +621,6 @@ func (a *app) hideEntry(e *sessionEntry) {
 	if s.cur == e {
 		s.cur = nil
 	}
-	e.stopChat()
 	e.closeDrawer()
 	if e.tab != nil {
 		if st, p := a.findTab(e.tab); st != nil {
@@ -711,9 +658,6 @@ func (a *app) drawSessions(r rect) {
 		a.drawEmptySidebar(r.x+1, y0, maxX)
 		return
 	}
-	if a.drawAgentHint(r.x+1, y0+rows-1, maxX, list) { // A line for the agent selected, so it isn't one in the list.
-		rows--
-	}
 	top := max(0, s.sel-rows+1)
 	focused := !a.tabFocused && a.focusedView() == viewAI
 	// First, because the last hit under the mouse wins, and each row's × is added after.
@@ -738,14 +682,6 @@ func (a *app) drawSessions(r rect) {
 				a.screen.SetContent(cx, y, ' ', nil, a.th.active)
 			}
 		}
-		if row.change != nil || row.todo != nil {
-			a.drawThreadRow(row, x, y, maxX, sel)
-			continue
-		}
-		if row.pipe != nil || row.paused != nil {
-			a.drawPipeRow(row, x, y, maxX, sel)
-			continue
-		}
 		if p := row.past; p != nil { // Its title, and where it ran: the period's heading says when.
 			where := "" // The title comes first: the folder only shows in a wide sidebar.
 			if maxX-x >= 44 {
@@ -761,10 +697,6 @@ func (a *app) drawSessions(r rect) {
 			switch {
 			case strings.HasPrefix(row.key, "p:"):
 				style = a.th.primary.Bold(true)
-			case row.key == changesKey:
-				style = a.th.icon["yellow"].Bold(true)
-			case row.key == todoKey:
-				style = a.th.icon["cyan"].Bold(true)
 			case row.key == historyKey:
 				style = a.th.icon["purple"].Bold(true)
 			case strings.HasPrefix(row.key, historyKey): // A period of History.
@@ -812,9 +744,6 @@ func (a *app) isVisible(it *tabItem) bool {
 // approximate (Q-72): a bell, or a stretch of output followed by quiet.
 func (a *app) housekeeping(now time.Time) {
 	for _, e := range slices.Clone(a.sessions.entries) {
-		if e.chat != nil {
-			a.maybePark(e, now)
-		}
 		if e.tab == nil || e.tab.term == nil {
 			continue
 		}
@@ -909,9 +838,6 @@ func (a *app) sleepEntry(e *sessionEntry) {
 func (a *app) quitCommand() {
 	working := 0
 	for _, e := range a.sessions.entries {
-		if e.chat != nil && e.chat.busy {
-			working++
-		}
 		if !e.isShell && e.tab != nil && e.tab.term != nil {
 			if done, _ := e.tab.term.Exited(); !done && time.Since(e.tab.term.LastOutput()) < quietPeriod {
 				working++

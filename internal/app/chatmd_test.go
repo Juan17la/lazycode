@@ -54,35 +54,3 @@ func TestBlockMarkdown(t *testing.T) {
 		t.Errorf("wrap: %v", lines)
 	}
 }
-
-func TestThreadCommands(t *testing.T) {
-	a := &app{}
-	c := &chat{}
-	e := &sessionEntry{chat: c}
-	e.Harness = "Claude Code"
-	a.sessions.entries = []*sessionEntry{e}
-	if a.threadCommand(c, "hello /model") || a.threadCommand(c, "/compact") {
-		t.Fatal("only /model and /effort are LazyCode's")
-	}
-	for name, want := range map[string]string{"opus 5.5": "claude-opus-5-5", "Sonnet-5": "claude-sonnet-5", "haiku-5-5": "claude-haiku-5-5", "opus": "opus"} {
-		if got := a.findModel(e, name); got != want {
-			t.Errorf("%q: %q, want %q", name, got, want)
-		}
-	}
-	if !a.threadCommand(c, "/model sonnet 5.5") || c.model != "claude-sonnet-5-5" || e.Model != "claude-sonnet-5-5" {
-		t.Fatalf("/model: %q %q", c.model, e.Model)
-	}
-	if n := len(c.items); n == 0 || c.items[n-1].text != "Model: Sonnet 5.5" {
-		t.Errorf("the chat says the model: %v", c.items)
-	}
-	if !a.threadCommand(c, "/model") || a.switcher == nil || a.switcher.title != "Model" {
-		t.Error("/model alone lists the models")
-	}
-	c.busy = true // Effort restarts the tool: not while it works.
-	if !a.threadCommand(c, "/effort high") || c.effort != "" {
-		t.Errorf("busy: %q", c.effort)
-	}
-	if !a.threadCommand(c, "/effort huge") || !strings.Contains(a.message, "one of low, medium, high") {
-		t.Errorf("a wrong level: %q", a.message)
-	}
-}

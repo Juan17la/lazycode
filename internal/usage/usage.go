@@ -18,8 +18,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/Juan17la/lazycode/internal/agent"
 )
 
 // The tools whose own records are read. LazyCode's log is only used for the others, or a turn that
@@ -32,18 +30,18 @@ const (
 
 // Rec is one thing a tool did: a model's response, or some tool calls (N is 0). It's what is cached.
 type Rec struct {
-	Key     string       `json:"k,omitempty"` // The same Key in two files is one thing: a resumed or forked session copies records.
-	T       int64        `json:"t"`           // Unix seconds.
-	Model   string       `json:"m,omitempty"`
-	Project string       `json:"d,omitempty"` // The folder.
-	Session string       `json:"s,omitempty"`
-	Tok     agent.Tokens `json:"o"`
-	Cost    float64      `json:"c,omitempty"`
-	N       int          `json:"n"`            // Turns: model responses.
-	CostN   int          `json:"cn,omitempty"` // How many of them have a cost the tool reported.
-	Tools   []string     `json:"w,omitempty"`
-	Prov    string       `json:"p,omitempty"` // Set once read, as it's the file's.
-	DayOnly bool         `json:"-"`           // Only the day is known, as in LazyCode's own log.
+	Key     string     `json:"k,omitempty"` // The same Key in two files is one thing: a resumed or forked session copies records.
+	T       int64      `json:"t"`           // Unix seconds.
+	Model   string     `json:"m,omitempty"`
+	Project string     `json:"d,omitempty"` // The folder.
+	Session string     `json:"s,omitempty"`
+	Tok     TokenCount `json:"o"`
+	Cost    float64    `json:"c,omitempty"`
+	N       int        `json:"n"`            // Turns: model responses.
+	CostN   int        `json:"cn,omitempty"` // How many of them have a cost the tool reported.
+	Tools   []string   `json:"w,omitempty"`
+	Prov    string     `json:"p,omitempty"` // Set once read, as it's the file's.
+	DayOnly bool       `json:"-"`           // Only the day is known, as in LazyCode's own log.
 }
 
 // Source says where everything is, so that tests and the app are told rather than assuming a home.
@@ -341,3 +339,16 @@ func (s Source) build(files map[string]*fileEntry) *Data {
 	d.Recs = append(d.Recs, s.readLazy()...)
 	return d
 }
+
+// TokenCount is tokens used, by kind.
+type TokenCount struct {
+	In, Out, CacheRead, CacheWrite int
+}
+
+// Add adds o to t.
+func (t *TokenCount) Add(o TokenCount) {
+	t.In, t.Out, t.CacheRead, t.CacheWrite = t.In+o.In, t.Out+o.Out, t.CacheRead+o.CacheRead, t.CacheWrite+o.CacheWrite
+}
+
+// Total is every token, read from the cache or not.
+func (t TokenCount) Total() int { return t.In + t.Out + t.CacheRead + t.CacheWrite }

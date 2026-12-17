@@ -36,10 +36,7 @@ type Config struct {
 		Scrollback int `toml:"scrollback"`
 	} `toml:"terminal"`
 	Sessions struct {
-		SleepAfterMinutes int    `toml:"sleep_after_minutes"`
-		AskBefore         string `toml:"ask_before"` // "risky" or "all": which of an AI thread's commands ask first.
-		// AgentMemoryMB caps each pipeline agent with what it runs: 0 is half of the machine's memory, -1 no cap.
-		AgentMemoryMB int `toml:"agent_memory_mb"`
+		SleepAfterMinutes int `toml:"sleep_after_minutes"`
 	} `toml:"sessions"`
 	Updates struct {
 		Check bool `toml:"check"` // Q-79.
@@ -65,7 +62,6 @@ func Default() Config {
 	c.UI.TextStyle = "rich"
 	c.Terminal.Scrollback = 1000
 	c.Sessions.SleepAfterMinutes = 30 // Q-77.
-	c.Sessions.AskBefore = "risky"
 	c.Updates.Check = true
 	return c
 }
@@ -97,10 +93,6 @@ scrollback = 1000   # Lines kept per terminal tab. Each 1,000 lines cost about 3
 
 [sessions]
 sleep_after_minutes = 30   # An idle AI session stops to free its memory. 0 turns this off.
-agent_memory_mb = 0        # Most a pipeline agent and what it runs can use, in MB. 0 is half of
-                           # the memory, -1 no cap. Past it, what it runs is stopped, not LazyCode.
-ask_before = "risky"       # risky: reading, editing in the folder, building and testing run without
-                           # asking. all: every command an AI thread runs asks first.
 
 [updates]
 check = true   # Look on GitHub for a new version, at most once a day.
@@ -115,19 +107,6 @@ check = true   # Look on GitHub for a new version, at most once a day.
 # command = "claude"
 # start_args = ["--session-id", "{id}"]
 # resume_args = ["--resume", "{id}"]
-#
-# Any other tool can be a pipeline's agent by saying how to run it without its screen.
-# format is "text" (what it prints is the answer) or "gemini" (Gemini CLI's stream-json).
-# {options} is where the model, resume and permission arguments go.
-#
-# [[harness]]
-# name = "My agent"
-# command = "my-agent"
-# format = "text"
-# headless_args = ["{options}", "--print", "{prompt}"]
-# model_args = ["--model", "{model}"]
-# models = ["fast-1", "smart-2"]
-# perm_args = { ask = ["--safe"], critical = ["--auto-edit"], all = ["--yolo"] }
 `
 
 // DefaultTheme is used until the user chooses.
@@ -229,7 +208,9 @@ func Load(path string) (Config, error) {
 	}
 	var problems []string
 	for _, key := range meta.Undecoded() {
-		problems = append(problems, "unknown setting "+key.String())
+		if !removed(key) {
+			problems = append(problems, "unknown setting "+key.String())
+		}
 	}
 	if c.Version != 1 {
 		problems = append(problems, fmt.Sprintf("version %d isn't supported", c.Version))
@@ -262,29 +243,9 @@ func Load(path string) (Config, error) {
 	if c.Sessions.SleepAfterMinutes < 0 {
 		problems = append(problems, "sleep_after_minutes can't be negative")
 	}
-	if c.Sessions.AgentMemoryMB < -1 {
-		problems = append(problems, "agent_memory_mb must be -1 (no cap), 0 (half of the memory) or a number of MB")
-	}
-	if c.Sessions.AskBefore != "risky" && c.Sessions.AskBefore != "all" {
-		problems = append(problems, `ask_before must be "risky" or "all"`)
-	}
 	for i, h := range c.Harness {
 		if h.Name == "" || h.Command == "" {
 			problems = append(problems, fmt.Sprintf("harness %d needs a name and a command", i+1))
-		}
-		switch h.Format {
-		case "", "claude", "codex", "opencode":
-		case "gemini", "text":
-			if !slices.ContainsFunc(h.HeadlessArgs, func(a string) bool { return strings.Contains(a, "{prompt}") }) {
-				problems = append(problems, fmt.Sprintf("harness %q: headless_args needs {prompt}", h.Name))
-			}
-		default:
-			problems = append(problems, fmt.Sprintf(`harness %q: format must be "claude", "codex", "opencode", "gemini" or "text"`, h.Name))
-		}
-		for level := range h.PermArgs {
-			if level != "ask" && level != "critical" && level != "all" {
-				problems = append(problems, fmt.Sprintf(`harness %q: perm_args takes "ask", "critical" and "all"`, h.Name))
-			}
 		}
 	}
 	if len(problems) > 0 {
@@ -310,4 +271,16 @@ func EnsureFile(path, content string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// removed reports whether a key is one LazyCode used to read, for chats, so a config that still has
+// it isn't refused.
+func removed(key toml.Key) bool {
+	switch {
+	case len(key) == 2 && key[0] == "sessions":
+		return key[1] == "ask_before" || key[1] == "agent_memory_mb"
+	case len(key) >= 2 && key[0] == "harness":
+		return slices.Contains([]string{"format", "headless_args", "model_args", "effort_args", "resume_headless_args", "perm_args", "models", "efforts"}, key[1])
+	}
+	return false
 }

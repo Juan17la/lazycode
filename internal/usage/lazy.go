@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/Juan17la/lazycode/internal/agent"
 )
 
 // readLazy is what LazyCode counted itself, in usage.json's daily part (by day, then "tool|model"),
@@ -23,10 +21,10 @@ func (s Source) readLazy() []Rec {
 	}
 	var log struct {
 		Daily map[string]map[string]struct {
-			Turns  int          `json:"turns"`
-			Tokens agent.Tokens `json:"tokens"`
-			Cost   float64      `json:"cost"`
-			Tools  int          `json:"tools"`
+			Turns  int        `json:"turns"`
+			Tokens TokenCount `json:"tokens"`
+			Cost   float64    `json:"cost"`
+			Tools  int        `json:"tools"`
 		} `json:"daily"`
 	}
 	if json.Unmarshal(data, &log) != nil {

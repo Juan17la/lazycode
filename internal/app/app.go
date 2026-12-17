@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Juan17la/lazycode/internal/agent"
 	"github.com/Juan17la/lazycode/internal/buffer"
 	"github.com/Juan17la/lazycode/internal/config"
 	"github.com/Juan17la/lazycode/internal/editor"
@@ -46,9 +45,7 @@ type dirState struct {
 type app struct {
 	trashDir string        // Made by the first delete.
 	trashed  []trashedFile // Newest last.
-	pipe     *pipeline     // The pipeline Orchestrator shows when no thread is open.
 	page     page          // The page over the whole window, such as Run or Usage, if one's open.
-	usage    *usageLog     // What the agents used, read from usage.json once needed.
 	screen   tcell.Screen
 	redraw   chan struct{}
 	projects []project.Project
@@ -72,7 +69,6 @@ type app struct {
 	focusPanel     int            // The panel with focus, when a tab hasn't got it.
 	sessions       sessionList
 	input          *inputBar
-	box            *textBox    // A text box being written in, over everything.
 	review         *review     // The change being looked over before it's applied.
 	onboard        *onboarding // The first-run screen, while it's open.
 	srch           searchState
@@ -196,11 +192,6 @@ func runApp(screen tcell.Screen, projects []project.Project, dir, startup string
 	a.loadState()
 	a.loadSessions()
 	defer a.saveSessions()
-	defer a.pausePipelineOnQuit()        // Before the threads are saved, and the agents stop.
-	a.pipe = a.loadPipeline(a.dirPath()) // A pipeline paused here last time shows in the sidebar.
-	if a.pipe != nil {
-		a.sessions.tab = tabPipelines
-	}
 	a.startLive()
 	defer a.stopLive()
 	defer a.emptyTrash()
@@ -319,7 +310,7 @@ func (a *app) post(f func()) {
 // leaveFinishedTab gives the keys back when a focused terminal tab's command ends.
 // Otherwise they'd keep going to a tool that's gone, and : would seem to do nothing.
 func (a *app) leaveFinishedTab() {
-	if !a.tabFocused || a.curChat() != nil || a.pipeOn() { // A chat has no tab, and keeps the keys.
+	if !a.tabFocused {
 		return
 	}
 	it := a.tab()
@@ -352,7 +343,6 @@ func (a *app) tab() *tabItem { return a.dir().focus.current() }
 
 func (a *app) closeAllTabs() {
 	for _, e := range a.sessions.entries {
-		e.stopChat()
 		e.closeDrawer()
 	}
 	a.stopRuns()
@@ -400,14 +390,6 @@ func (a *app) loadSettings() {
 	}
 	a.keys = keys
 	a.setTheme(a.cfg.UI.Theme)
-	switch mb := a.cfg.Sessions.AgentMemoryMB; {
-	case mb < 0:
-		agent.MemoryMax = 0
-	case mb == 0:
-		agent.MemoryMax = agent.AutoMemoryMax()
-	default:
-		agent.MemoryMax = int64(mb) << 20
-	}
 	for _, st := range a.dirs {
 		for _, p := range st.panes() {
 			for _, it := range p.tabs {
@@ -451,8 +433,6 @@ func (a *app) finishPaste(text string) {
 	case a.onboard != nil:
 	case len(a.modals) > 0:
 		a.modalPaste(text)
-	case a.box != nil:
-		a.box.field.insert(text)
 	case a.find != nil:
 		a.find.paste(a, text)
 	case a.input != nil:
@@ -464,10 +444,6 @@ func (a *app) finishPaste(text string) {
 	case a.command != nil || a.switcher != nil || len(a.prompts) > 0:
 	case a.page != nil:
 		a.page.paste(a, text)
-	case a.tabFocused && a.pipeOn():
-		a.pipePaste(text)
-	case a.tabFocused && a.curChat() != nil:
-		a.curChat().insert(text)
 	case !a.tabFocused || it == nil:
 		a.message = "Not pasted: click a file or a terminal first."
 	case it.term != nil:
@@ -510,16 +486,12 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 		a.handleMenuKey(ev)
 		return
 	}
-	if a.box != nil {
-		a.handleBoxKey(ev)
-		return
-	}
 	if a.pageHasKeys() {
 		a.pageKey(ev)
 		return
 	}
 	toggle := keymap.Name(ev) == keymap.Toggle
-	if toggle && !a.tabFocused && (a.agentTab() != nil || a.curChat() != nil || a.pipeOn()) && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil {
+	if toggle && !a.tabFocused && a.agentTab() != nil && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil {
 		a.enterTab() // Ctrl+Space again goes back in: it works from one hand, both ways.
 		return
 	}
@@ -550,14 +522,6 @@ func (a *app) handleKey(ev *tcell.EventKey) {
 	}
 	if a.drawerFocused() {
 		a.drawerKey(ev)
-		return
-	}
-	if a.tabFocused && a.pipeOn() {
-		a.pipeKey(ev)
-		return
-	}
-	if a.tabFocused && a.curChat() != nil {
-		a.chatKey(a.sessions.cur, ev)
 		return
 	}
 	if a.hoverBox != nil {

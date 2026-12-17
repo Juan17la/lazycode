@@ -568,11 +568,6 @@ func (a *app) setConfig(table, key, value string) {
 	a.loadSettings()
 }
 
-// askBeforeLabel is how the ask_before setting reads.
-func askBeforeLabel(v string) string {
-	return either(v == "all", "every command", "risky commands only")
-}
-
 func onOff(on bool) string { return either(on, "✓ On", "○ Off") }
 
 // cycle returns the choice delta steps from current, going round.
@@ -613,10 +608,6 @@ func (a *app) openSettingsMenu() {
 			{label: "Appearance", header: true},
 			{label: "Themes…", value: a.cfg.UI.Theme, run: open("app.themes")},
 			{label: "Icons, sidebar and text…", run: open("app.appearance")},
-			{label: "AI threads", header: true},
-			{label: "Ask before running", value: "‹ " + askBeforeLabel(a.cfg.Sessions.AskBefore) + " ›", change: func(int) {
-				a.setConfig("sessions", "ask_before", fmt.Sprintf("%q", either(a.cfg.Sessions.AskBefore == "all", "risky", "all")))
-			}},
 			{label: "Keys and plugins", header: true},
 			{label: "Shortcuts…", value: a.keyFor("app.shortcuts"), run: open("app.shortcuts")},
 			{label: "Plugins…", run: open("app.plugins")},

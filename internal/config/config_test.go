@@ -98,6 +98,10 @@ resume_args = ["--restore-chat-history"]
 	if _, err := Load(write(t, "[sessions]\nsleep_after_minutes = -1\n")); err == nil {
 		t.Fatal("a negative time was accepted")
 	}
+	// Keys the removed chats read are still accepted, so an older config keeps loading.
+	if _, err := Load(write(t, "[sessions]\nask_before = \"all\"\nagent_memory_mb = 0\n[[harness]]\nname = \"x\"\ncommand = \"x\"\nformat = \"text\"\nperm_args = { all = [\"-y\"] }\n")); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestBadFiles(t *testing.T) {

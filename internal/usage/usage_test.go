@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Juan17la/lazycode/internal/agent"
 )
 
 func write(t *testing.T, path, text string) {
@@ -257,4 +255,4 @@ func TestRangesStreaksAndHours(t *testing.T) {
 	}
 }
 
-func tokens(n int) agent.Tokens { return agent.Tokens{In: n} }
+func tokens(n int) TokenCount { return TokenCount{In: n} }

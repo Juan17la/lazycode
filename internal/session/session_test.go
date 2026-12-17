@@ -44,14 +44,13 @@ func TestArgs(t *testing.T) {
 }
 
 func TestMerge(t *testing.T) {
-	all := Merge([]Harness{{Name: "Claude Code", Command: "my-claude"}, {Name: "Aider", Command: "aider"}, {Name: "Mine", Command: "mine", Format: "text", HeadlessArgs: []string{"{prompt}"}}})
+	all := Merge([]Harness{{Name: "Claude Code", Command: "my-claude"}, {Name: "Aider", Command: "aider"}, {Name: "Mine", Command: "mine"}})
 	n := len(Defaults())
-	if len(all) != n+1 || all[0].Command != "my-claude" || all[0].Format != "claude" || all[n].Name != "Mine" {
+	if len(all) != n+1 || all[0].Command != "my-claude" || all[n].Name != "Mine" {
 		t.Fatalf("%+v", all)
 	}
-	aider := all[slices.IndexFunc(all, func(h Harness) bool { return h.Name == "Aider" })]
-	if aider.Format != "text" || len(aider.HeadlessArgs) == 0 || aider.Catalog {
-		t.Fatalf("a default replaced by the user's keeps its headless settings, and is always offered: %+v", aider)
+	if aider := all[slices.IndexFunc(all, func(h Harness) bool { return h.Name == "Aider" })]; aider.Catalog {
+		t.Fatalf("a default replaced by the user's is always offered: %+v", aider)
 	}
 	if Defaults()[0].Command != "claude" {
 		t.Fatal("the defaults changed")

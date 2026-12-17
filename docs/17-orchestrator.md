@@ -1,6 +1,6 @@
 # Orchestrator
 
-**Status:** Built. The questions at the end were answered as proposed on 2026-11-14 (D-47). O1 to O5 are built. O3 is the native chat for a pipeline's agents only, whichever tool runs them. Threads, Claude Code's included, open in the tool's own screen, and Open in terminal is gone (2026-11-23), so Changes, Todo, Undo Turn and the usage bar show for pipeline agents only. Approvals come over Claude's own pipe (`--permission-prompt-tool stdio`), so no MCP server was needed. O4's changes are seen from Claude's edit tools (Edit, Write, MultiEdit, NotebookEdit), which LazyCode snapshots before they run, not from what a command changes, and are kept in memory while the chat runs; undo uses those snapshots, as print mode has no way to Claude's own checkpoints. O5's worktrees go next to the repository, in `<repo>.worktrees/<branch>`, and are never removed by LazyCode; Open Pull Request is only tested as far as gh, as it needs a GitHub remote. Claude's questions (AskUserQuestion) show in the chat with their options, and the answers go back in the tool's input. Not covered yet: images. Codex's resume and fork flags (`codex resume`, `codex fork`) are untested, as it isn't installed here, and OpenCode has no fork.
+**Status:** Built. The questions at the end were answered as proposed on 2026-11-14 (D-47). O1, O2 and O5 are built. O3's native chat and O4's Changes, Todo, Undo Turn and usage bar were removed on 2026-12-17 with pipelines, the only threads that used them (D-51, D-52); History still draws past sessions as turns. Threads, Claude Code's included, open in the tool's own screen. Not covered yet: images. Codex's resume and fork flags (`codex resume`, `codex fork`) are untested, as it isn't installed here, and OpenCode has no fork.
 
 ## What it is
 
@@ -48,7 +48,7 @@ Each mode keeps its own state, so switching back and forth puts you where you we
 └──────────────────────────────────────────────────────────────────────┴───────────────────┘
 ```
 
-The sidebar has two tabs, **Threads** and **Pipelines**, switched with `[` and `]` or a click. The Threads tab holds sections that fold, like Files today: **Threads** (this project's, by folder), **History** (every tool's past sessions), **Options** (tool, model, effort, permission mode, worktree), **Changes** (files a pipeline agent's chat changed; Enter opens the diff in the main area), **Todo** (the agent's plan, for the same). Pipelines is the pipeline, with its steps and agents, the paused pipelines and the earlier ones, grouped by run. A pipeline's agents are threads, but they stay out of Threads unless `t` shows one there. A section can be moved to the second panel, like Code's views (P-31).
+The sidebar holds sections that fold, like Files today: **Threads** (this project's, by folder), **History** (every tool's past sessions), **Options** (tool, model, effort, permission mode, worktree), **Changes** (files a pipeline agent's chat changed; Enter opens the diff in the main area), **Todo** (the agent's plan, for the same). Pipelines is the pipeline, with its steps and agents, the paused pipelines and the earlier ones, grouped by run. A pipeline's agents are threads, but they stay out of Threads unless `t` shows one there. A section can be moved to the second panel, like Code's views (P-31).
 
 ## How it will be done
 
@@ -94,21 +94,9 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 7. **Search** across all threads and history, by title, text and folder.
 8. **Rename, archive, pin.** Archive only hides (Q-60 stands: never delete a tool's data).
 
-### O3: Native chat
+### O3 and O4: Native chat, changes and review (removed)
 
-9. **Conversation view**: Markdown with code highlighting (the existing tree-sitter), tool calls folded into one line each and opened with Enter, thinking folded. Each kind of text looks different, so it can be told apart at a glance, in the chat and in a pipeline's chat panel: **bold**, *italics* and ~~struck~~ text as they are, `inline code` in orange on code's shade, links underlined in blue, headings in the accent colour, lists with bullets (•, ◦, ▪, ☐/☑) and a hanging indent, quotes behind a ▎ bar, `---` as a rule, and tables lined up in columns with a bold header. A fenced block has its language over it; a shell block (bash, sh, console…) says "commands" and puts a green `$` before each command. A tool call that runs a command reads `$ command` on code's shade; the others show their name in their kind's colour (reading blue, changing files yellow, the web purple, agents cyan) and what they work on, a failed one in red. Opened, a tool's output sits under an "output" (or "error") label, with a diff's lines in green and red. Text still arriving is drawn the same way. Where bold and italics are turned off (Text style: plain), colour stands in for them.
-10. **Composer**: many lines, `@` for files from the project, `/` for the tool's commands, history with Up, and **queue a message** while the agent works. Its lines wrap between words, and the cursor, Up and Down (between its lines, before history), Home and End (the line's, then the message's) follow them. A click puts the cursor there, a drag selects, two clicks select a word and three everything; Shift and the arrows select too. Ctrl+C copies the selection, Ctrl+X cuts it, and typing replaces it. Enter on a suggestion already typed in full sends it.
-11. **Interrupt** (Esc twice) and **retry**.
-12. **Approvals inline**: allow once, always, deny, shown in the thread and in the list as `●`.
-13. **Model, effort and permission mode** in the composer's line: plan, ask, auto, full access. `/model` and `/effort` typed in the chat are LazyCode's own, as `claude -p` doesn't take them: alone they open a list to pick from, and with a name or level they set it (`/model opus 5.5`, `/model sonnet`, `/effort high`, `/effort default`). The chat says what changed. A model applies from the next message; an effort restarts the tool on the same conversation, so it waits for the turn working to end. The line under the composer always shows the model and the effort, the defaults too, and a click on either changes it; a pipeline's chat panel names them in its title.
-14. **Usage bar and stats**: once a pipeline agent's chat has a first message, a bar over its composer shows a meter of the plan's limit where the tool reports it (Claude Code's `rate_limit_event`), or else of the context, then the thread's tokens, cost and turns, as many as fit. A click on it, or `/stats` (or `/usage`), drops the stats down: this thread (turns, tokens in and out, cache reads and their share of the input, cost and cost a turn, time working, context, tool calls, the plan's limit and when it resets), today, the last 7 days (with active days and the streak), all time (threads, tokens, cost, per active day), then each provider's and model's share of the turns with their tokens and cost, and the tools used most. The wheel scrolls it, and Esc or a click elsewhere closes it. Every thread's usage is kept in `usage.json` next to the saved threads. Claude Code reports running totals, so each turn counts what grew since the last; the other tools report each turn's own (OpenCode's and Codex's tokens, and Gemini's where its result has them). Time is the tool's own count, or else from sending to the turn's end.
-
-### O4: Changes and review
-
-15. **Changes section**: every file the thread changed, per turn and in total. Enter opens its diff in the main area, reusing the Git diff view, and Esc goes back to the chat.
-16. **Todo section**: the agent's plan and todo list, live.
-17. **Undo a turn**: put files back to before a turn, from the tool's own checkpoint where it has one, or from git.
-18. **Comment on a diff line** and send it to the agent as the next message.
+Built, then removed on 2026-12-17 (D-52). Only pipeline agents ever opened as a chat, so with pipelines gone nothing used it. Every thread runs in its tool's own screen.
 
 ### O5: Parallel agents
 
@@ -117,67 +105,9 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 21. **Terminal per thread** in a drawer under the thread, in the thread's folder, for servers and tests.
 22. **Notifications** when a thread finishes or needs you (exists already, moves over).
 
-### Pipelines
+### Pipelines (removed)
 
-23. **A pipeline of agents** (◆ › Pipeline), shown in the main area when no thread is open: a header with its name and + New step, + New pipeline and Close; the flow, steps of agent boxes joined by wires; and three panels for the selected agent.
-
-```text
-⛓ Add a hello endpoint…  ● Needs you: Implement #2            + New pipeline   × Close
-─────────────────────────────────────────────────────────────────────────────────────
-✓ done            ● needs you  ×3     ○ waiting           ○ waiting
-◇ Plan            ⚒ Implement         ⚗ Test              ≡ Report
-                  ╭─ Agent 1 of 3 ─╮
-               ┌─▶│ ◐ working      │─┐
-╭─ Plan ─────╮ │  ╰────────────────╯ │  ╭─ Test ─────╮    ╭─ Report ───╮
-│ ✓ done     │─┼─▶╭─ Agent 2 of 3 ─╮─┼─▶│ ○ waiting  │───▶│ ○ waiting  │
-╰────────────╯ │  │ ▸ ● needs you  │ │  ╰────────────╯    ╰────────────╯
-               └─▶╭─ Agent 3 of 3 ─╮─┘
-                  │ ✓ done         │
-                  ╰────────────────╯
-y allow  a always  n deny (Implement #2)   Tab answer in its chat   x stop
-╭─ Settings ────────────╮ ╭─ Skills and plugins ─╮ ╭─ Answers / Questions / chat ──────╮
-│ Implement · agent 2   │ │ Skills               │ │ ◆ Bash asks to run: go build      │
-│ Provider Claude Code  │ │  • /impeccable       │ │ [y] Allow once [a] Always [n] Deny│
-│ Model    Opus 5.5     │ │ Plugins              │ │                                   │
-│ Effort   high         │ │  • ponytail          │ │ ❯ y allow · a always · n deny     │
-╰───────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────────╯
-```
-
-   Set up: ←→ picks a step and ↑↓ an agent in the flow; Tab goes to the panels in turn, and Esc back to the flow. **Settings** has the agent's **provider**, **model**, **effort** and the step's number of **agents**, and the pipeline's **Permission**, each changed in place with ←→ (m, e, + and - do the same from the flow), or from its menu with Enter. Provider lists only the tools installed on this machine (see Providers, below); a new pipeline's agents are Claude Code, or the first tool installed if it isn't. Model names Claude's by version: Opus 5.5, Opus 5, Sonnet 5.5, Sonnet 5, Haiku 5.5 and Fable 5.2, passed to `--model` by their full IDs (`claude-opus-5-5`), then the aliases a running Claude Code reports, with the version each stands for ("Opus 5.5 (opus)"), and Other for any name. Effort for OpenCode is the model's variant (minimal, low, medium, high, max), sent as `--model provider/model#high` once a model is picked; OpenCode can't list a model's own variants, so one it lacks is refused when the agent runs, with OpenCode's error in its chat. The Agents menu lists 1 to 5 and Other, which takes any number up to 50. **Skills and plugins** lists Claude Code's skills (~/.claude/skills and the project's .claude/skills) and installed plugins; Space ticks one for the agent, and its brief names them. The last panel is where the words are written, in place: Plan's **Prompt** (Enter on Plan), or a step's **Constraints**. Its first line picks which are written: **Step constraints**, for the whole step, or **Agent constraints**, for the selected agent (a click, or Ctrl+T, switches; ✓ marks the other one when it has text). Each keeps its own text, and an agent follows both, the step's then its own. Plan is told both. Agents aren't given tasks by hand: the user sets up the pipeline's shape, and Plan gives every agent its task from it. Until there's a plan a box says "task from the plan", and once there is, the first line of its task. **Review** (in Settings) says whether the user checks a step's work before the next one starts: always for Plan, on by default for Implement, off for the others. Enter is a new line there, as Alt+Enter doesn't reach LazyCode in every terminal. Over each step, the selected one shows Agents [−] n [+], and the others how many they have. A step with more agents than fit in the flow scrolls: its column shows the boxes that fit between `▲ n more` and `▼ n more`, which add up the hidden agents' states once it runs (`▼ 5 more  ○4 ●1`); ↑↓ keeps the selected one in sight, and the wheel or a click on a marker scrolls it. + New step (or a) adds an Implement, Test, Optimize or Document step after the selected one, or Report at the end when it was taken away, and the × by a step's name (or x, or Delete) takes it away; Plan is always there, and one Implement step is needed. Without Report, the pipeline ends when the finished work is approved. r runs it.
-
-   Run: the steps run left to right. Plan is told the whole pipeline (every step in order, what it's for, its constraints, and each agent's tool, model, effort and part, shown under the Prompt before it runs) and writes a plan with a `## Step n: Name` for every step and a `### Agent k` under it for each agent: its instructions, keeping to the user's tasks and constraints. The agents of a step run at the same time, so the plan splits each step into pieces that can be done side by side (one page each of a two-page website, or the API and the screen that uses it), and a step of several agents gets a `### Shared` section first: the files each one owns, and the names, routes, data shapes and styles they share, with which agent makes anything shared. Every agent of the step is given the Shared section with its own. Only where the work can't be split without clashing does the plan say so, and give one agent what the others depend on. The implementation is split into one part per implementation agent, across every Implement step. Each agent's brief then has its own section of the plan, with the whole plan for context; an agent the plan has no section for takes its part or share as before. You approve the plan, re-roll it, or re-roll it with a note. The implementation agents of a step each take their part, at the same time, in the same folder. Optimize agents make what was built faster and simpler without changing what it does. Test agents make the checks the plan gave them, and end with `VERDICT: PASS` or `VERDICT: FAIL`. Each step is told what the steps before it said. Report writes the final report.
-
-   **Checkpoints**: every time the pipeline waits for the user, what the step did is shown over the flow, whole and scrollable (↑↓, PgUp, PgDn, the wheel), under the steps' states, with its choices as buttons and keys:
-
-   | After | Shows | Choices |
-   |---|---|---|
-   | Plan | The plan | Approve (a), Edit (e: the plan in a text box, Ctrl+S saves it and shows it again), Re-roll (r), Re-roll with a note (n) |
-   | A step with Review on | Each of its agents' answers | Approve (a) goes on, Redo with a note (n) runs the step again |
-   | Failed tests | The test agents' reports | Correct (c): the reports go back to the Implement step before it, and the steps after run again; Go on anyway (g) |
-   | The last step that works | What every step did | Approve (a): the report, or the end without one; Re-roll (r) and Re-roll with a note (n) go back to the first Implement step |
-
-   Each also has Pause (p) and Stop (s). Esc puts the decision off, and d opens it again.
-
-   Every step, agent box and wire shows its state as it changes, each in its colour, and a box is filled with it: waiting ○, working ◐ (turning, blue), needs you ● (yellow), done or pass ✓ (green), failed ✗ or stopped ■ (red). A step that runs again after a re-roll or a correction goes back to waiting. While it runs, the last panel is the selected agent's chat: Tab goes to it, a number answers its question or a typed answer of your own does (Other), y, a or n answers an approval, and anything else typed is a message to it. A re-roll's note is written in a box over the flow, where Enter is a new line and Ctrl+S sends it.
-
-   **Pause**: ⏸ Pause in the header (or p) lets the step working finish and pauses before the next; pressed again it pauses at once, interrupting the agents working. A decision has its own Pause choice. ▶ Resume (or p) goes on where it stopped, telling interrupted agents to go on rather than giving them their brief again. A paused pipeline is saved per folder in `pipelines.json`, next to the saved threads, with its settings, what each step said and its agents' thread IDs, so it can be resumed after LazyCode closes; quitting while one runs or waits on a decision pauses it. x stops it for good.
-
-   **Approvals**: with `ask_before = "risky"` (the default, in `[sessions]`, and Settings › AI threads), a thread's routine tool calls are allowed without asking: reading inside its folder, edits inside it (not `.git`), and shell lines whose every command is a known reader or checker (ls, cat, grep, sed -n, find without -exec or -delete, go build/test/vet, cargo, npm test or run, pytest, make test, read-only git, git add and commit) with no `$(…)`, variables, or paths and redirections leaving the folder. Anything else asks, as before.
-
-   **Permission** (pipelines only; threads keep `ask_before`): one row in Settings with four choices, which every agent's thread keeps.
-
-   | Choice | What runs without asking |
-   |---|---|
-   | Ask for commands (the default) | Reading the project. Everything else asks, as in Claude Code itself |
-   | Only critical | Everything but what's hard to undo: deleting files, databases and migrations (`psql`, `sqlite3`, `prisma migrate`, SQL that drops or deletes…), git push and history rewrites, `sudo` and the system, anything outside the folder, `.git` or secrets (`.env`, keys), and lines that can't be read with certainty (`$(…)`, `curl … \| sh`) |
-   | Allow everything | Everything |
-   | Personalize… | Each kind of call set to allow, ask or deny, in a menu: reading, editing, building and testing, git commits, other shell commands, network, installing, deleting, outside the project, git push, databases, the system |
-
-   A shell line is the most critical of its commands. Plan and Report change no files whatever the choice. Claude Code asks LazyCode before each call, so the table answers it, and a denied call says why in the chat. The tools that can't ask while they run get the nearest arguments: Codex runs read-only, sandboxed in the folder (with the network if it's allowed), or with no sandbox; OpenCode gets the table as its `permission` settings (`OPENCODE_CONFIG_CONTENT`); Gemini CLI and Qwen Code an `--approval-mode`; any other tool its harness's `perm_args`. What one of them would ask about that's critical is refused rather than done unasked. A paused pipeline saved before this keeps the nearest choice: bypassing permissions is Allow everything, `risky` is Only critical, the rest Ask.
-
-   **Providers**: a pipeline's agent can be any tool installed on this machine that runs once per message without its screen. A tool is found on the PATH, or where installers put it when LazyCode's PATH doesn't say (~/.local/bin, ~/.claude/local, ~/.opencode/bin, ~/.bun/bin, ~/.npm-global/bin, nvm's Node folders, Homebrew and the like), and is run from there. Only what's found is offered, in Provider and in Start a session. Built in: Claude Code, Codex and OpenCode, with their own drivers, and a catalog: Gemini CLI and Qwen Code (stream-json, read as tool calls and text), and Cursor Agent, Copilot CLI, Aider, Amp, Goose and Crush (what they print is the answer). The catalog's flags come from each tool's documentation and weren't run here, as none of them is installed. Any other tool is added with a `[[harness]]` that has a `format` and `headless_args` (see the config guide), with no new release; a tool without them still opens in its own screen.
-
-   Every agent is a thread of its own, started with its model and effort, and Enter on its box opens it as a chat, with its approvals, changes and undo. An agent's approval can be answered from the flow too, where y allows it once, a always and n denies it; the pipeline's header and the sidebar name the agent waiting. The sidebar's Pipelines tab has the pipeline's state on a line of its own that opens it. A paused pipeline is saved per folder in `pipelines.json`, and quitting pauses a running one. n after it ends sets up a new one with the same steps and settings. The agents of a step share a folder; a worktree each is the upgrade if they get in each other's way.
+Pipelines, a flow of agents from Plan to Report, were built and then removed on 2026-12-17 before any release (D-51): they spent many tokens on a long process for little the user couldn't get from one thread.
 
 ### Not planned
 

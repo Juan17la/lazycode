@@ -110,7 +110,6 @@ var defaults = map[Context]map[string]string{
 		"enter": "tree.select", "tab": "tab.enter", "r": "tree.refresh", ":": "command.open",
 		"n": "panel.new", "f2": "lsp.rename", "delete": "session.hide", "ctrl+z": "tree.undo_delete",
 		"/": "panel.search", "f": "session.fork", "p": "session.pin", "w": "session.worktree",
-		"[": "sidebar.tab", "]": "sidebar.tab", "t": "session.show",
 	},
 }
 
@@ -128,7 +127,6 @@ var Catalog = []Entry{
 	{"Move around", "tab.next", "Next tab"},
 	{"Move around", "tab.close", "Close the tab"},
 	{"Move around", "view.move", "Move to the other panel, or a terminal to the other area"},
-	{"Move around", "sidebar.tab", "Orchestrator sidebar: Threads or Pipelines"},
 	{"Move around", "command.open", "Command bar"},
 	{"Move around", "app.menu", "Menu bar"},
 	{"Show", "view.files", "Files"},

@@ -106,9 +106,6 @@ func (a *app) draw() {
 	if len(a.modals) > 0 && a.onboard == nil { // Onboarding has the keys until it's done.
 		a.drawModals(w, h)
 	}
-	if a.box != nil {
-		a.drawBox(w, h)
-	}
 	a.drawStatus(w, h)
 	if a.switcher != nil {
 		a.drawSwitcher(w, h)
@@ -406,7 +403,7 @@ func (a *app) drawPane(st *dirState, p *pane) {
 
 // overlayFree reports whether nothing else is taking the keys and showing a cursor.
 func (a *app) overlayFree() bool {
-	return len(a.modals) == 0 && a.menu == nil && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.box == nil && a.review == nil && len(a.prompts) == 0
+	return len(a.modals) == 0 && a.menu == nil && a.switcher == nil && a.command == nil && a.find == nil && a.input == nil && a.review == nil && len(a.prompts) == 0
 }
 
 // tabLabel returns what a tab says, its icon, and that icon's colour.

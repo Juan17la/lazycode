@@ -55,6 +55,8 @@ Date for all entries: 2026-11-03.
 | D-48 | Threads open in the tool's own screen, for Claude Code, Codex and OpenCode alike. LazyCode's chat (doc 17, O3) is only for pipeline agents, whichever tool runs them. Open in terminal is gone. | Replaces the protocol part of D-47 for threads. Changes, Todo, Undo Turn and the usage bar show for pipeline agents only | 2026-11-23 |
 | D-49 | OpenCode makes its own session. LazyCode learns its ID and resumes it with `--session {tool_id}`. | Replaces the made-up `ses_` IDs in [10](10-harness-integration.md). The free tier refuses IDs LazyCode makes up | 2026-11-23 |
 | D-50 | `:play` opens Run, which lists what the folder runs. Each command found in the files is confirmed once before it runs, then remembered in `directories.toml`. Services run outside the panes, so closing the page leaves them running. | Replaces D-27's "pressing it again goes to its tab" | 2026-11-23 |
+| D-51 | Pipelines are removed, with the sidebar's Pipelines tab and their settings. Agents saved from a pipeline leave the thread list; the tools keep their chats. | Replaces D-48's chat for pipeline agents | 2026-12-17 |
+| D-52 | The native chat (O3) and its changes and review (O4) are removed: only pipeline agents used them. Every thread runs in its tool's own screen. History keeps drawing past sessions as turns. The `ask_before` and `agent_memory_mb` settings and a harness's headless keys go with them, and old configs that have them still load. | Replaces D-48's chat | 2026-12-17 |
 
 Other details are recorded in [01-requirements.md](01-requirements.md).
 

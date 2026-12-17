@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"slices"
 	"time"
-
-	"github.com/Juan17la/lazycode/internal/agent"
 )
 
 // Range is how far back the numbers go.
@@ -33,7 +31,7 @@ const (
 // Cell is what something used.
 type Cell struct {
 	Turns int
-	Tok   agent.Tokens
+	Tok   TokenCount
 	Cost  float64
 	CostN int // The turns whose cost is known.
 }

@@ -21,7 +21,6 @@ import (
 // can change sessions.cur in the meantime (a terminal opened there is shown as a thread), so it's kept here.
 type orchPlace struct {
 	saved      bool // Orchestrator has been left in this run.
-	pipe       bool // The pipeline was shown.
 	cur        *sessionEntry
 	past       *session.Past
 	tabFocused bool
@@ -52,7 +51,7 @@ func (a *app) setOrchestrator(on bool) {
 		return
 	case !on:
 		s := &a.sessions
-		s.place = orchPlace{saved: true, pipe: a.pipeOn(), cur: s.cur, past: s.past, tabFocused: a.tabFocused, inDrawer: s.inDrawer}
+		s.place = orchPlace{saved: true, cur: s.cur, past: s.past, tabFocused: a.tabFocused, inDrawer: s.inDrawer}
 		a.closeFind()
 		a.aiMode = false
 		for _, st := range a.dirs {
@@ -98,11 +97,6 @@ func (a *app) backTo() bool {
 	switch {
 	case !p.saved:
 		return false
-	case p.pipe:
-		if a.pipe == nil {
-			return false
-		}
-		s.cur, s.past = nil, nil
 	case p.cur != nil:
 		if !slices.Contains(s.entries, p.cur) || p.cur.Hidden {
 			return false
@@ -131,7 +125,7 @@ func (a *app) backTo() bool {
 // aiSync keeps AI mode and the focused tab in step. A session that gets focus is the one shown, and a
 // file that gets it (opened by name, say) belongs to the editor, so AI mode ends.
 func (a *app) aiSync() {
-	if !a.aiMode || !a.tabFocused || a.curChat() != nil || a.pipeOn() { // The composer has the keys.
+	if !a.aiMode || !a.tabFocused {
 		return
 	}
 	switch it := a.tab(); {
@@ -157,10 +151,6 @@ func (a *app) agentTab() *tabItem {
 
 // enterTab focuses the agentTab.
 func (a *app) enterTab() {
-	if a.pipeOn() {
-		a.tabFocused = true
-		return
-	}
 	if a.aiMode {
 		a.openEntry(a.sessions.cur)
 		return
@@ -174,7 +164,7 @@ func (a *app) doInAIMode(action string) bool {
 	case "focus.next", "tab.enter": // There are two areas: the tree and the tool.
 		if a.tabFocused {
 			a.tabFocused, a.sessions.inDrawer = false, false
-		} else if a.agentTab() != nil || a.curChat() != nil || a.pipeOn() {
+		} else if a.agentTab() != nil {
 			a.enterTab()
 		}
 	case "tab.previous":
@@ -183,15 +173,11 @@ func (a *app) doInAIMode(action string) bool {
 		a.stepSession(1)
 	case "view.terminal": // The thread's own terminal, in a drawer (O5).
 		a.toggleDrawer()
-	case "tab.close": // What's open here is a thread or the pipeline, not a tab.
-		switch {
-		case a.sessions.cur != nil:
-			a.closeThread()
-		case a.pipeOn():
-			a.closePipeline()
-		default:
+	case "tab.close": // What's open here is a thread, not a tab.
+		if a.sessions.cur == nil {
 			return false
 		}
+		a.closeThread()
 	case "split.right", "split.down", "view.move", "file.new", "terminal.new":
 		a.setOrchestrator(false)
 		return false // Code things, done in Code.
@@ -242,10 +228,6 @@ func (a *app) drawAIMode(st *dirState) {
 	}
 	a.drawSidebarFrame(left, style)
 
-	if a.pipeOn() {
-		a.drawPipe(right)
-		return
-	}
 	e := a.sessions.cur
 	maxX := right.x + right.w
 	// The header's order of priority: the name, cut at half the row so a long one leaves room for the
@@ -292,10 +274,6 @@ func (a *app) drawAIMode(st *dirState) {
 	case e == nil:
 		a.put(content.x+1, content.y+1, maxX, either(len(a.sessions.history) > 0 || len(a.sessions.entries) > 0, "No thread open. Pick one from the list, or ✚ New thread starts one.", "No threads yet. ✚ New thread starts one."), a.th.muted)
 		a.put(content.x+1, content.y+2, maxX, a.keyFor("ai.mode")+" goes back to Code.", a.th.muted)
-	case e.chat != nil && e.chat.diff != nil:
-		a.drawDiff(e, content)
-	case e.chat != nil:
-		a.drawChat(e, readable(content))
 	case e.tab == nil || e.tab.term == nil:
 		a.put(content.x+1, content.y+1, maxX, e.Name+" is asleep, and Enter in the tree resumes it.", a.th.muted)
 	default:
@@ -323,11 +301,10 @@ type headerButton struct {
 	run          func()
 }
 
-// threadButtons are the header's: a new thread, the pipeline, and closing the open thread.
+// threadButtons are the header's: a new thread, usage, and closing the open thread.
 func (a *app) threadButtons(open bool) []headerButton {
 	buttons := []headerButton{
 		{" ✚ New thread ", " ✚ ", a.th.accent, a.openSessionPicker},
-		{" ⛓ Pipeline ", " ⛓ ", a.th.icon["cyan"], a.showPipeline},
 		{" ▤ Usage ", " ▤ ", a.th.icon["purple"], a.toggleUsage},
 	}
 	if open {
@@ -363,32 +340,22 @@ func (a *app) headerButtons(y, minX, maxX int, buttons []headerButton) int {
 	return x
 }
 
-// closeThread puts the open thread to sleep and closes it. Its chat is kept, and selecting it again
-// picks up where it left off. A chat in the middle of a turn is asked about first.
+// closeThread puts the open thread to sleep and closes it. Selecting it again picks up where it left off.
 func (a *app) closeThread() {
 	e := a.sessions.cur
 	if e == nil {
 		return
 	}
-	done := func() {
-		e.stopChat()
-		e.closeDrawer()
-		if e.tab != nil {
-			a.sleepEntry(e)
-		}
-		if a.sessions.cur == e {
-			a.sessions.cur = nil
-		}
-		a.tabFocused = false
-		a.saveSessions()
-		a.message = "Closed " + e.Name + ". Select it in the list to pick up where it left off."
+	e.closeDrawer()
+	if e.tab != nil {
+		a.sleepEntry(e)
 	}
-	// Only a chat says for sure that it's mid-turn. A tool in a terminal is closed as its tab always was.
-	if e.chat == nil || !e.chat.busy {
-		done()
-		return
+	if a.sessions.cur == e {
+		a.sessions.cur = nil
 	}
-	a.ask(e.Name+" is working, and closing stops it.", choice{'c', "Close", done}, choice{'k', "Keep open", func() {}})
+	a.tabFocused = false
+	a.saveSessions()
+	a.message = "Closed " + e.Name + ". Select it in the list to pick up where it left off."
 }
 
 // fitTerm tells a terminal tab the size it's drawn at.
@@ -410,20 +377,17 @@ func (a *app) putRight(y, minX, maxX int, text string, style tcell.Style) {
 	}
 }
 
-// drawSidebarFrame is Orchestrator's sidebar: its two tabs, Threads and Pipelines, the actions, the
+// drawSidebarFrame is Orchestrator's sidebar: the Threads title, the actions, the
 // tab's rows, and at the foot the folder the threads start in and today's date.
 func (a *app) drawSidebarFrame(r rect, style tcell.Style) {
 	maxX := r.x + r.w
-	a.sidebarTabs(r)
+	a.sidebarTitle(r)
 	a.fillBorder(rect{r.x, r.y + 1, r.w, 1}, style)
 	list := rect{r.x + 1, r.y + 1, r.w - 2, r.h - 1}
 	if r.h >= 8 { // The actions, over the rows.
 		y := r.y + 2
 		buttons := []headerButton{{"✚ New", "", a.th.accent, a.openSessionPicker}}
-		if a.sessions.tab == tabPipelines {
-			buttons[0] = headerButton{either(r.w >= 30, "✚ New pipeline", "✚ Pipeline"), "", a.th.icon["cyan"], a.newPipeline}
-		}
-		if a.sessions.cur != nil || a.pipeOn() {
+		if a.sessions.cur != nil {
 			buttons = append(buttons, headerButton{"× Close", "", a.th.muted, func() { a.doInAIMode("tab.close") }})
 		}
 		buttons = append(buttons, headerButton{"▤ Usage", "▤", a.th.icon["purple"], a.toggleUsage})

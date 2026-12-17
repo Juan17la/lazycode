@@ -125,20 +125,6 @@ func TestPinnedThreadsComeFirst(t *testing.T) {
 	}
 }
 
-func TestAIModeComesBackToThePipeline(t *testing.T) {
-	u := withTool(t, "stay", map[string]string{"a.txt": "x"})
-	u.startFake()
-	u.wait("Threads")
-	u.clickOn("⛓ Pipes")
-	u.clickOn("✚ Pipeline") // Shown in place of the thread.
-	u.wait("⛓ New pipeline")
-	u.alt('a')
-	u.wait("Editor")
-	u.alt('a') // Back to the pipeline, not the thread used last.
-	u.wait("⛓ New pipeline")
-	u.waitGone("tool args:")
-}
-
 func TestAIModeComesBackToTheThreadAfterATerminal(t *testing.T) {
 	u := withTool(t, "stay", nil)
 	u.startFake()

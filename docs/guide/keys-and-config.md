@@ -56,9 +56,7 @@ The keys come in families, so that most can be guessed: **Ctrl+Space** goes in a
 
 | Action | Key |
 |---|---|
-| Threads, or Pipelines | `[` or `]`, or a click on the tab |
-| Show a pipeline's agent in Threads, or take it back | `t` |
-| Go to a thread, or to a pipeline's step or agent | Enter |
+| Go to a thread | Enter |
 
 ## In a file
 
@@ -118,7 +116,7 @@ Other views: in AI sessions, Enter resumes, N starts, R renames. In Git, S stage
 
 `:config` creates `config.toml` with the defaults and their explanations the first time, and saving applies it straight away. A setting that can't be used is reported and the rest keep working.
 
-The threads, the pipelines and the usage log are in the state folder, `state/` inside the cache folder (`~/.cache/lazycode/` on Linux, `~/Library/Caches/lazycode/` on macOS, `%LocalAppData%\lazycode\` on Windows). The commands Run starts are remembered in `directories.toml`, in the config folder.
+The threads and the usage log are in the state folder, `state/` inside the cache folder (`~/.cache/lazycode/` on Linux, `~/Library/Caches/lazycode/` on macOS, `%LocalAppData%\lazycode\` on Windows). The commands Run starts are remembered in `directories.toml`, in the config folder.
 
 ## config.toml
 
@@ -146,14 +144,12 @@ scrollback = 1000   # Lines per terminal tab, 1 to 10000. About 36 MB per 1,000 
 
 [sessions]
 sleep_after_minutes = 30   # An idle AI session stops to free memory. 0 turns this off.
-agent_memory_mb = 0        # Most a pipeline agent and what it runs can use, in MB. 0 is half of
-                           # the memory, -1 no cap. Past it, what it runs is stopped, not LazyCode.
 
 [updates]
 check = true   # Look on GitHub for a new version, at most once a day.
 ```
 
-To add an AI tool, or change a default one (Claude Code, OpenCode and Codex are built in, and a default you change keeps its pipeline settings), use a `[[harness]]` table. `{id}` is the session ID and `{id_hex}` is the same without dashes. `{tool_id}` is the tool's own session ID, for a tool that makes its own, such as OpenCode: LazyCode learns it once the tool has made one, and until then it's empty, so use it in the resume fields only. The resume fields are optional; without them, selecting a stopped session starts a new one.
+To add an AI tool, or change a default one (Claude Code, OpenCode and Codex are built in), use a `[[harness]]` table. `{id}` is the session ID and `{id_hex}` is the same without dashes. `{tool_id}` is the tool's own session ID, for a tool that makes its own, such as OpenCode: LazyCode learns it once the tool has made one, and until then it's empty, so use it in the resume fields only. The resume fields are optional; without them, selecting a stopped session starts a new one.
 
 ```toml
 [[harness]]
@@ -161,22 +157,6 @@ name = "Claude Code"
 command = "claude"
 start_args = ["--session-id", "{id}"]
 resume_args = ["--resume", "{id}"]
-```
-
-Any tool can also be a pipeline's agent, by saying how to run it once per message without its screen. Gemini CLI, Qwen Code, Cursor Agent, Copilot CLI, Aider, Amp, Goose and Crush are known, and offered once they're installed; for anything else:
-
-```toml
-[[harness]]
-name = "My agent"
-command = "my-agent"
-format = "text"                        # "text": what it prints is the answer. "gemini": Gemini CLI's stream-json.
-headless_args = ["{options}", "--print", "{prompt}"]   # {options}: where the arguments below go.
-model_args = ["--model", "{model}"]    # Used when an agent picks a model.
-effort_args = ["--effort", "{effort}"]
-resume_headless_args = ["--resume", "{session}"]  # From the second message, with the tool's own session ID.
-models = ["fast-1", "smart-2"]         # Offered in the agent's Model menu.
-efforts = ["low", "high"]
-perm_args = { ask = ["--safe"], critical = ["--auto-edit"], all = ["--yolo"] }  # For the pipeline's Permission.
 ```
 
 ## keys.toml

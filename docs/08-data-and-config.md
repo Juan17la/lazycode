@@ -18,7 +18,7 @@ Project * ── * Directory           A directory can be in several projects (Q
 | Project | id, name, directories, active directory |
 | Directory | path, open tabs, cursors, layout |
 | Harness | name, command, optional start and resume fields (Q-59) |
-| Session | id, display name, harness, directory, tool session ID (`tool_id`), hidden, status; a pipeline agent's run (`pipeline`, `pipe_title`), whether it's shown in Threads (`shown`), and its permission (`approve`, `perms`) |
+| Session | id, display name, harness, directory, tool session ID (`tool_id`), hidden, status |
 | Tab | type, file path or session ID, order |
 | Run service | directory, name, command, dir (where it runs), on (Q-56) |
 | Key binding | key, action, context |
@@ -61,9 +61,6 @@ name = "Claude Code"
 command = "claude"
 start_args = ["--session-id", "{id}"]
 resume_args = ["--resume", "{id}"]
-# For a pipeline's agent: format ("claude", "codex", "opencode", "gemini" or "text"),
-# headless_args with {prompt} and {options}, model_args, effort_args,
-# resume_headless_args, models, efforts, and perm_args for ask, critical and all.
 ```
 
 ### `keys.toml`
@@ -129,7 +126,7 @@ Plugins live in `plugins/` in the config folder.
 
 `state.json` (P-23): not meant for hand editing, and written atomically, on switching and on quitting. A corrupt file is ignored with a message. One file rather than one per project, because tabs belong to directories, and a directory can be in several projects. Saved AI sessions have their own file, `state/sessions.json`. The rest that's kept between runs is in the same folder: `pipelines.json`, a paused pipeline for each folder, with its steps and settings; `usage.json`, LazyCode's own count for the Usage page (by day, then tool and model, and the totals); `usage-cache.json.gz`, what was read from the tools' own records, so the Usage page opens with the last numbers and reads only the files that changed; and `usage-export.csv`, written by `e` on the Usage page.
 
-A pipeline's agent is a session with these fields in `sessions.json`, besides the usual ones: `pipeline`, the run's ID, the same for all of a run's agents; `pipe_title`, what the run was asked; `shown`, true once the user has put the agent in Threads; `approve` and `perms`, its permission (`custom` with a table); `headless`, true for every agent that isn't Claude Code, which is driven as a chat; and `tool_id`, the tool's own session ID, for a tool that makes its own (Codex, OpenCode). The `terminal` field from Open in Terminal is no longer written, and is ignored when it's read.
+A session has `tool_id` in `sessions.json`, the tool's own session ID, for a tool that makes its own (Codex, OpenCode). The `terminal` field from Open in Terminal is no longer written, and is ignored when it's read. A session saved with `pipeline` or `headless` set was an agent of the removed pipelines or a removed chat, and is dropped from the list when it's read; `pipe_title`, `shown`, `mode`, `model`, `effort`, `approve` and `perms` are ignored. In `config.toml`, `ask_before`, `agent_memory_mb` and a harness's headless keys (`format`, `headless_args`, `model_args`, `effort_args`, `resume_headless_args`, `perm_args`, `models`, `efforts`) are accepted and ignored.
 
 ```json
 {

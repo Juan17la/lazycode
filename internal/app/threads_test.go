@@ -39,8 +39,8 @@ func TestClaudeThreadOpensInItsScreen(t *testing.T) {
 	e := u.startNamed(a, "Claude Code")
 	u.wait("tool args: --session-id " + e.ID)
 	onUI(a, func() {
-		if a.native(e) || e.chat != nil || e.tab == nil {
-			t.Error("a Claude Code thread should be a tab, not a chat")
+		if e.tab == nil {
+			t.Error("a Claude Code thread should be a tab")
 		}
 		a.closeThread()
 	})
@@ -70,23 +70,6 @@ func TestClaudeThreadOpensInItsScreen(t *testing.T) {
 		a.openEntry(e)
 	})
 	u.wait("tool args: --resume " + e.ID)
-}
-
-func TestPipelineAgentStaysAChat(t *testing.T) {
-	a := &app{}
-	for _, c := range []struct {
-		e    sessionEntry
-		want bool
-	}{
-		{sessionEntry{Session: session.Session{Harness: "Claude Code"}}, false},
-		{sessionEntry{Session: session.Session{Harness: "Claude Code", Pipeline: "p"}}, true},
-		{sessionEntry{Session: session.Session{Harness: "OpenCode", Headless: true}}, true},
-		{sessionEntry{Session: session.Session{Harness: "OpenCode"}}, false},
-	} {
-		if got := a.native(&c.e); got != c.want {
-			t.Errorf("%+v: native is %v", c.e.Session, got)
-		}
-	}
 }
 
 func TestOpenCodeLearnsItsID(t *testing.T) {

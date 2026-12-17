@@ -91,23 +91,12 @@ func init() {
 			{label: "Code", action: "ai.mode", do: func(a *app) { a.setOrchestrator(false) }, checked: func(a *app) bool { return !a.aiMode }},
 			{label: "Orchestrator", action: "ai.mode", do: func(a *app) { a.setOrchestrator(true) }, checked: func(a *app) bool { return a.aiMode }},
 			{},
-			{label: "Model…", do: func(a *app) { a.chooseModel() }},
-			{label: "Effort…", do: func(a *app) { a.chooseEffort() }},
-			{label: "Permission Mode…", do: func(a *app) { a.chooseMode() }},
-			{label: "Interrupt", do: func(a *app) {
-				if c := a.curChat(); c != nil {
-					a.interrupt(c)
-				}
-			}},
-			{label: "Undo Turn…", do: func(a *app) { a.chooseUndo() }},
-			{},
 			{label: "New Thread…", action: "session.new"},
 			{label: "Close Thread", action: "tab.close", do: func(a *app) {
 				if !a.doInAIMode("tab.close") {
-					a.message = "No thread or pipeline is open."
+					a.message = "No thread is open."
 				}
 			}},
-			{label: "Pipeline", do: func(a *app) { a.showPipeline() }, checked: func(a *app) bool { return a.pipeOn() }},
 			{label: "Usage…", action: "app.usage"},
 			{label: "Prompts You Repeat…", do: func(a *app) { a.openRepeats() }},
 			{label: "New Thread in a Worktree…", do: func(a *app) { a.chooseWorktreeTool() }},
@@ -581,7 +570,7 @@ func (a *app) openTerminalHub() {
 		rows := []modalRow{{label: "Running here", header: true}}
 		for _, p := range st.panes() {
 			for _, it := range p.tabs {
-				if it.term == nil || (it.sess != nil && !it.sess.isShell && !it.sess.listed()) { // A pipeline's agent isn't one of the threads.
+				if it.term == nil || (it.sess != nil && !it.sess.isShell && !it.sess.listed()) { // A deleted thread isn't one of the threads.
 					continue
 				}
 				label, icon, _ := a.tabLabel(it)

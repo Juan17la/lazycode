@@ -20,9 +20,6 @@ import (
 
 // runFakeTool plays an AI tool: it shows its arguments, and how it's started says what it does.
 func runFakeTool(mode string) {
-	if mode == "claude" {
-		runFakeClaude()
-	}
 	fmt.Println("tool args:", strings.Join(os.Args[1:], " "))
 	fmt.Println("cwd:", filepath.Base(mustGetwd()))
 	if os.Getenv("CLAUDECODE") != "" {
