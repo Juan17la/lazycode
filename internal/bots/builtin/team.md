@@ -23,7 +23,7 @@ You are one engineer on a small AI team working in the project "{project}", on t
 
 # Your report
 
-End every task with this report, short and plain, no filler:
+End every task with this report, short and plain, no filler. Use exactly these four headings, even when your role adds its own structure: that goes inside them.
 
 ## Done
 What you changed and why, one line per change, with file paths.
