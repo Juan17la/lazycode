@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,9 @@ func TestBotBranch(t *testing.T) {
 		"Test the retry logic in client.go!": "bots/test-the-retry-logic-in-client-go",
 		"   ":                                "bots/task",
 		strings.Repeat("word ", 20):          "bots/word-word-word-word-word-word-word-word",
+		strings.Repeat("a", 60) + " b":       "bots/" + strings.Repeat("a", 40),
+		"¿Añadir botón?":                     "bots/a-adir-bot-n",
+		"--force; rm -rf /":                  "bots/force-rm-rf",
 	} {
 		if got := botBranch(task); got != want {
 			t.Errorf("%q: %q, want %q", task, got, want)
@@ -81,5 +85,9 @@ func TestStartBot(t *testing.T) {
 	wt := filepath.Join(filepath.Dir(u.dir), filepath.Base(u.dir)+".worktrees", "bots-test-the-parser")
 	if _, err := os.Stat(filepath.Join(wt, "a.txt")); err != nil {
 		t.Fatalf("no worktree: %v", err)
+	}
+	// The same task again gets its own branch rather than failing on the first one's.
+	if got := freeBranch(context.Background(), u.dir, "bots/test-the-parser"); got != "bots/test-the-parser-2" {
+		t.Errorf("second branch %q", got)
 	}
 }

@@ -84,13 +84,23 @@ func Load(dirs ...string) Set {
 	}
 	for _, dir := range dirs {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.md")) //nolint:errcheck // A bad pattern can't happen.
-		for _, f := range files {
-			data, err := os.ReadFile(f)
-			if err != nil {
-				s.Errs = append(s.Errs, err)
-				continue
+		// A file may extend one later in the same folder, so those wait until nothing more resolves.
+		for waiting := files; len(waiting) > 0; {
+			var later []string
+			for _, f := range waiting {
+				if s.waits(f) {
+					later = append(later, f)
+				} else {
+					s.load(f)
+				}
 			}
-			s.add(strings.TrimSuffix(filepath.Base(f), ".md"), f, data)
+			if len(later) == len(waiting) { // Nothing resolved: report them all.
+				for _, f := range later {
+					s.load(f)
+				}
+				break
+			}
+			waiting = later
 		}
 	}
 	slices.SortStableFunc(s.Bots, func(a, b Bot) int {
@@ -110,9 +120,31 @@ func rank(id string) int {
 	return len(order)
 }
 
+// waits says whether f extends a bot that isn't loaded yet.
+func (s *Set) waits(f string) bool {
+	data, err := os.ReadFile(f)
+	if err != nil {
+		return false
+	}
+	h, _, err := Parse(data)
+	return err == nil && h.Extends != "" && s.Find(h.Extends) == nil
+}
+
+func (s *Set) load(f string) {
+	data, err := os.ReadFile(f)
+	if err != nil {
+		s.Errs = append(s.Errs, err)
+		return
+	}
+	s.add(strings.TrimSuffix(filepath.Base(f), ".md"), f, data)
+}
+
 // add reads one file over what's there.
 func (s *Set) add(id, file string, data []byte) {
 	h, body, err := Parse(data)
+	if err == nil && id == "" {
+		err = errors.New("the file has no name before .md")
+	}
 	if err != nil {
 		s.Errs = append(s.Errs, fmt.Errorf("%s: %w", either(file == "", id+".md", file), err))
 		return
@@ -164,7 +196,8 @@ func (s *Set) add(id, file string, data []byte) {
 		b.Name = id
 	}
 	if b.Badge == "" {
-		b.Badge = strings.ToUpper(id[:min(2, len(id))])
+		r := []rune(id)
+		b.Badge = strings.ToUpper(string(r[:min(2, len(r))]))
 	}
 	if i := slices.IndexFunc(s.Bots, func(o Bot) bool { return o.ID == id }); i >= 0 {
 		s.Bots[i] = b
@@ -176,16 +209,20 @@ func (s *Set) add(id, file string, data []byte) {
 // Parse splits a file into its TOML header, between +++ lines, and its body. A file without a header
 // is all body.
 func Parse(data []byte) (h header, body string, err error) {
-	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	data = bytes.ReplaceAll(bytes.TrimPrefix(data, []byte("\ufeff")), []byte("\r\n"), []byte("\n"))
 	if !bytes.HasPrefix(data, []byte("+++\n")) {
 		return h, strings.TrimSpace(string(data)), nil
 	}
-	head, rest, ok := bytes.Cut(data[4:], []byte("\n+++"))
+	head, rest, ok := bytes.Cut(data[3:], []byte("\n+++")) // From the first line's \n, so an empty header works.
 	if !ok {
 		return h, "", errors.New("the header has no closing +++ line")
 	}
-	if _, err := toml.Decode(string(head), &h); err != nil {
+	md, err := toml.Decode(string(head), &h)
+	if err != nil {
 		return h, "", err
+	}
+	if keys := md.Undecoded(); len(keys) > 0 {
+		return h, "", fmt.Errorf("unknown setting %q", keys[0].String())
 	}
 	return h, strings.TrimSpace(string(rest)), nil
 }

@@ -1,6 +1,7 @@
 package bots
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -112,5 +113,88 @@ func TestFileRoundTrip(t *testing.T) {
 	got := again.Find("qa2")
 	if got == nil || got.Name != qa.Name || got.Prompt != qa.Prompt || got.Worktree != qa.Worktree || !slices.Equal(got.Starters, qa.Starters) {
 		t.Fatalf("round trip: %+v", got)
+	}
+}
+
+// TestEdgeFiles covers the files a user is likely to get slightly wrong.
+func TestEdgeFiles(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "empty-head.md", "+++\n+++\n# Your role: Empty head\n")
+	write(t, dir, "bom.md", "\ufeff+++\nname = \"Bom\"\n+++\nBody")
+	write(t, dir, "crlf.md", "+++\r\nname = \"Crlf\"\r\n+++\r\nLine one\r\nLine two\r\n")
+	write(t, dir, "ñandú.md", "+++\nsummary = \"x\"\n+++\nBody")
+	write(t, dir, "a-strict.md", "+++\nextends = \"z-base\"\n+++\nStricter.") // Extends a bot later in the same folder.
+	write(t, dir, "z-base.md", "+++\nname = \"Base\"\nmode = \"plan\"\n+++\nBase body.")
+	write(t, dir, "loop1.md", "+++\nextends = \"loop2\"\n+++\n")
+	write(t, dir, "loop2.md", "+++\nextends = \"loop1\"\n+++\n")
+	write(t, dir, "typo.md", "+++\nworktee = true\n+++\n")
+	write(t, dir, "open.md", "+++\nname = \"Open\"\nBody without a closing line")
+	write(t, dir, ".md", "+++\nname = \"No id\"\n+++\n")
+
+	s := Load(dir)
+	if b := s.Find("empty-head"); b == nil || b.Prompt != "# Your role: Empty head" {
+		t.Errorf("an empty header should be fine: %+v", b)
+	}
+	if b := s.Find("bom"); b == nil || b.Name != "Bom" || b.Prompt != "Body" {
+		t.Errorf("a byte order mark should be skipped: %+v", b)
+	}
+	if b := s.Find("crlf"); b == nil || b.Name != "Crlf" || b.Prompt != "Line one\nLine two" {
+		t.Errorf("CRLF: %+v", b)
+	}
+	if b := s.Find("ñandú"); b == nil || b.Badge != "ÑA" {
+		t.Errorf("badge from a non-ASCII name: %+v", b)
+	}
+	if b := s.Find("a-strict"); b == nil || b.Name != "Base" || b.Mode != "plan" || b.Prompt != "Base body.\n\n# Also\n\nStricter." {
+		t.Errorf("extends a later file: %+v", b)
+	}
+	for _, id := range []string{"loop1", "loop2", "typo", "open", ""} {
+		if s.Find(id) != nil {
+			t.Errorf("%q should have been left out", id)
+		}
+	}
+	joined := fmt.Sprint(s.Errs)
+	for _, want := range []string{"loop1", "loop2", "worktee", "closing", "no name"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no error mentions %q: %s", want, joined)
+		}
+	}
+}
+
+// TestPromptVars checks a task is never expanded twice or dropped, and blank parts don't leave gaps.
+func TestPromptVars(t *testing.T) {
+	s := Set{Team: "Branch {branch}.", Bots: []Bot{{ID: "x", Prompt: "On {project}."}}}
+	got := s.Prompt(&s.Bots[0], Vars{Project: "p", Task: "Use {branch} literally"})
+	if got != "Branch (none).\n\nOn p.\n\n# The task\n\nUse {branch} literally" {
+		t.Errorf("prompt %q", got)
+	}
+	s.Team = "  \n"
+	if got := s.Prompt(&s.Bots[0], Vars{Task: "t"}); strings.HasPrefix(got, "\n") || !strings.HasPrefix(got, "On .") {
+		t.Errorf("blank team rules left a gap: %q", got)
+	}
+}
+
+// TestArgsEveryTool checks every known tool gets the prompt as one argument, last, even one that
+// starts with a dash, and that a wrapper script is recognised by its harness name.
+func TestArgsEveryTool(t *testing.T) {
+	b := &Bot{Mode: "edit", Model: "m"}
+	for name, want := range map[string][]string{
+		"Claude Code": {"--model", "m", "--permission-mode", "acceptEdits", "--", "-p"},
+		"Codex":       {"--model", "m", "--sandbox", "workspace-write", "--", "-p"},
+		"OpenCode":    {"--prompt", "-p"},
+		"Gemini CLI":  {"--model", "m", "--prompt-interactive", "-p"},
+		"Qwen Code":   {"--model", "m", "--prompt-interactive", "-p"},
+	} {
+		if got, ok := b.CommandArgs(name, "/x/wrapper.sh", "-p"); !ok || !slices.Equal(got, want) {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if got, ok := b.CommandArgs("Mine", "/opt/bin/codex.exe", "p"); !ok || got[len(got)-2] != "--" {
+		t.Errorf("codex.exe: %v %v", got, ok)
+	}
+	b.Args = []string{"--a"}
+	got, _ := b.CommandArgs("Aider", "aider", "p")
+	got[0] = "changed"
+	if b.Args[0] != "--a" {
+		t.Error("CommandArgs handed out the bot's own slice")
 	}
 }

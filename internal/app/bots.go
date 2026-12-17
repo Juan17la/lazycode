@@ -70,12 +70,28 @@ func botBranch(task string) string {
 	words := strings.FieldsFunc(slug(task), func(r rune) bool { return r == '-' })
 	name := ""
 	for _, w := range words {
+		if name == "" {
+			w = w[:min(len(w), 40)] // One long word still names the branch.
+		}
 		if len(name)+len(w) > 40 {
 			break
 		}
 		name = strings.TrimPrefix(name+"-"+w, "-")
 	}
 	return "bots/" + either(name == "", "task", name)
+}
+
+// freeBranch is branch, or branch-2, -3… when a branch or worktree of that name is there already, so
+// two bots can be given the same task.
+func freeBranch(ctx context.Context, root, branch string) string {
+	have, _ := git.Branches(ctx, root) //nolint:errcheck // Without the list, git itself refuses a clash.
+	for n, try := 2, branch; ; n++ {
+		_, err := os.Stat(worktreePath(root, try))
+		if !slices.ContainsFunc(have, func(b git.Branch) bool { return b.Name == try }) && os.IsNotExist(err) {
+			return try
+		}
+		try = fmt.Sprintf("%s-%d", branch, n)
+	}
 }
 
 // botThreadName is how a bot's thread is listed: its badge and the start of the task, kept unique.
@@ -120,7 +136,7 @@ func (a *app) startBot(set *bots.Set, b bots.Bot, task string) {
 		if !b.Worktree {
 			return "", nil
 		}
-		branch := botBranch(task)
+		branch := freeBranch(ctx, root, botBranch(task))
 		rel, err := filepath.Rel(root, dir)
 		if err != nil {
 			return "", err
