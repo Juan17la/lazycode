@@ -109,6 +109,7 @@ func init() {
 			}},
 			{label: "Pipeline", do: func(a *app) { a.showPipeline() }, checked: func(a *app) bool { return a.pipeOn() }},
 			{label: "Usage…", action: "app.usage"},
+			{label: "Prompts You Repeat…", do: func(a *app) { a.openRepeats() }},
 			{label: "New Thread in a Worktree…", do: func(a *app) { a.chooseWorktreeTool() }},
 			{label: "Commit Thread…", do: func(a *app) { a.threadCommit() }},
 			{label: "Merge Thread Back", do: func(a *app) { a.threadMerge() }},
