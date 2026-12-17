@@ -75,7 +75,7 @@ var defaults = map[Context]map[string]string{
 	Global: {
 		"alt+e": "view.files", "alt+g": "view.git", "alt+f": "view.search", "alt+a": "ai.mode", "alt+t": "view.terminal",
 		"alt+p": "project.switch", "alt+d": "directory.switch", "alt+r": "run.play",
-		"alt+m": "app.menu", "alt+s": "app.settings", "alt+k": "app.shortcuts", "alt+u": "app.usage", "alt+x": "command.open", "alt+z": "view.wrap",
+		"alt+m": "app.menu", "alt+s": "app.settings", "alt+k": "app.shortcuts", "alt+u": "app.usage", "alt+b": "app.bots", "alt+x": "command.open", "alt+z": "view.wrap",
 		"alt+shift+p": "project.new", "alt+shift+f": "directory.add", "alt+shift+t": "terminal.new", "alt+shift+a": "session.new",
 		"alt+shift+s": "split.right", "alt+shift+b": "split.down",
 		"alt+,": "tab.previous", "alt+.": "tab.next", "alt+w": "focus.next", "alt+tab": "focus.next", "alt+v": "view.move",
@@ -176,6 +176,7 @@ var Catalog = []Entry{
 	{"Language", "lsp.previous_problem", "Previous problem"},
 	{"App", "app.settings", "Settings"},
 	{"App", "app.usage", "Usage and statistics"},
+	{"App", "app.bots", "Lazy Bots: start an AI teammate with one role"},
 	{"App", "app.palette", "Command palette: find and run any command"},
 	{"App", "app.shortcuts", "Keyboard shortcuts: these keys"},
 	{"App", "app.quit", "Quit"},

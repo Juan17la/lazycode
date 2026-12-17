@@ -111,6 +111,8 @@ func (a *app) do(action string) bool {
 		a.openShortcuts()
 	case "app.usage":
 		a.toggleUsage()
+	case "app.bots":
+		a.toggleBots()
 	case "app.onboarding":
 		a.openOnboarding()
 	case "app.quit":

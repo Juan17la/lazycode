@@ -629,7 +629,7 @@ func (a *app) run(line string) {
 	if len(fields) == 0 {
 		return
 	}
-	if !slices.Contains([]string{"q", "quit", "play", "p", "usage"}, fields[0]) {
+	if !slices.Contains([]string{"q", "quit", "play", "p", "usage", "bots"}, fields[0]) {
 		a.closePage()
 	}
 	it := a.tab()
@@ -638,6 +638,8 @@ func (a *app) run(line string) {
 		a.quitCommand()
 	case "usage":
 		a.toggleUsage()
+	case "bots":
+		a.toggleBots()
 	case "play", "p":
 		a.playCommand(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), fields[0])))
 	case "session":

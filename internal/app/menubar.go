@@ -92,6 +92,7 @@ func init() {
 			{label: "Orchestrator", action: "ai.mode", do: func(a *app) { a.setOrchestrator(true) }, checked: func(a *app) bool { return a.aiMode }},
 			{},
 			{label: "New Thread…", action: "session.new"},
+			{label: "Start a Bot…", action: "app.bots"},
 			{label: "Close Thread", action: "tab.close", do: func(a *app) {
 				if !a.doInAIMode("tab.close") {
 					a.message = "No thread is open."

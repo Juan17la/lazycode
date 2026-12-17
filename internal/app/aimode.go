@@ -305,6 +305,7 @@ type headerButton struct {
 func (a *app) threadButtons(open bool) []headerButton {
 	buttons := []headerButton{
 		{" ✚ New thread ", " ✚ ", a.th.accent, a.openSessionPicker},
+		{" ◇ Bots ", " ◇ ", a.th.icon["green"], a.toggleBots},
 		{" ▤ Usage ", " ▤ ", a.th.icon["purple"], a.toggleUsage},
 	}
 	if open {

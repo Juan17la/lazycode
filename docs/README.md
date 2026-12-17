@@ -39,3 +39,4 @@ LazyCode (working name) is a light, open-source code editor written in Go that r
 | [15 Release, distribution and governance](15-release-and-governance.md) | Draft |
 | [16 Decision log](16-decisions.md) | Current |
 | [17 Orchestrator](17-orchestrator.md) | Plan |
+| [18 Lazy Bots](18-lazy-bots.md) | Built in part |

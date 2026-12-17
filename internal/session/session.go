@@ -130,6 +130,7 @@ type Session struct {
 	// O5: a thread in its own worktree has its branch, and the folder it was made from, which it's listed under.
 	Worktree string    `json:"worktree,omitempty"`
 	Base     string    `json:"base,omitempty"`
+	Bot      string    `json:"bot,omitempty"`    // A Lazy Bot's thread has the bot's file name (doc 18).
 	Created  time.Time `json:"created,omitzero"` // Orders the AI tree, newest first.
 	Used     time.Time `json:"used,omitzero"`    // AI mode comes back to the last one used.
 }
