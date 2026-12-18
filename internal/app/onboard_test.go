@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/Juan17la/lazycode/internal/lsp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,4 +159,17 @@ func TestOnlyMacOSExplainsCtrlK(t *testing.T) {
 	if !has("darwin") || has("linux") || has("windows") {
 		t.Fatal("wrong note for an OS")
 	}
+}
+
+func TestLanguageListScrollsOnAShortScreen(t *testing.T) {
+	u := firstRun(t)
+	u.wait("Continue")
+	for range 1 + len(lsp.Languages) { // To the last row; one more wraps to the top.
+		u.key(tcell.KeyDown)
+	}
+	u.wait("taplo") // The last language, below the fold on 80x25.
+	u.wait("Continue")
+	u.key(tcell.KeyEsc)
+	u.waitGone("Welcome to LazyCode")
+	u.quitNow()
 }

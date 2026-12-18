@@ -38,6 +38,7 @@ type modal struct {
 	closed    func()                   // Runs if it's dismissed, to undo a preview.
 	buttons   []modalButton            // A row of them under the title, each with its letter.
 	keep      bool                     // Only its own buttons close it: not Esc, ✗ or a click outside.
+	inPage    bool                     // Its rows are a page's form, not a window: nothing to close.
 }
 
 // modalButton is one of a window's buttons, run by its letter or a click. The first is the main one.
@@ -48,19 +49,21 @@ type modalButton struct {
 }
 
 type modalRow struct {
-	label    string
-	danger   bool   // Can't be undone, so it's in the error colour.
-	action   bool   // Does something, rather than being one of the things listed: its own colour.
-	value    string // Right-aligned.
-	header   bool
-	hotkey   rune    // A digit that picks the row when nothing has been typed.
-	input    *string // A text field.
-	prefix   string  // Before the label and quieter, such as a tree's lines.
-	swatches []tcell.Color
-	run      func()          // Enter or a click.
-	change   func(delta int) // Left and Right, and Space.
-	moved    func()          // The row was highlighted.
-	remove   func()          // Delete, or a click on the row's ×.
+	label     string
+	danger    bool   // Can't be undone, so it's in the error colour.
+	action    bool   // Does something, rather than being one of the things listed: its own colour.
+	value     string // Right-aligned.
+	header    bool
+	hotkey    rune    // A digit that picks the row when nothing has been typed.
+	input     *string // A text field.
+	prefix    string  // Before the label and quieter, such as a tree's lines.
+	mark      string  // Before the label in markStyle, such as a service's state.
+	markStyle tcell.Style
+	swatches  []tcell.Color
+	run       func()          // Enter or a click.
+	change    func(delta int) // Left and Right, and Space.
+	moved     func()          // The row was highlighted.
+	remove    func()          // Delete, or a click on the row's ×.
 }
 
 func (r modalRow) pickable() bool {
@@ -111,8 +114,10 @@ func (a *app) closeModal(dismissed bool) {
 	}
 }
 
-func (a *app) handleModalKey(ev *tcell.EventKey) {
-	m := a.modals[len(a.modals)-1]
+func (a *app) handleModalKey(ev *tcell.EventKey) { a.formKey(a.modals[len(a.modals)-1], ev) }
+
+// formKey is a key for a window, or for a page's form, which is a window's rows drawn in the page.
+func (a *app) formKey(m *modal, ev *tcell.EventKey) {
 	if m.capture != nil {
 		m.capture(ev)
 		return
@@ -147,7 +152,7 @@ func (a *app) handleModalKey(ev *tcell.EventKey) {
 			m.filter = ""
 			return
 		}
-		if !m.keep {
+		if !m.keep && !m.inPage {
 			a.closeModal(true)
 		}
 	case tcell.KeyUp, tcell.KeyBacktab:
@@ -288,7 +293,7 @@ func (a *app) modalRule(x0, y, bw int) {
 
 // isNote is a row of plain text, which wraps to the window's width rather than being cut.
 func (r modalRow) isNote() bool {
-	return !r.header && !r.pickable() && r.value == "" && r.prefix == "" && len(r.swatches) == 0
+	return !r.header && !r.pickable() && r.value == "" && r.prefix == "" && r.mark == "" && len(r.swatches) == 0
 }
 
 // gapBefore is the blank rows above row i.
@@ -402,6 +407,19 @@ func (a *app) drawModals(w, h int) {
 		a.modalRule(x0, bottom, bw)
 		bottom-- // The blank row under the list, to match the one over it.
 	}
+	last := a.drawRows(m, rows, rect{x0, y, bw, bottom - y})
+	if roomy && (m.top > 0 || last < len(rows)-1) { // Say that there's more, on the rule under the list.
+		more := either(m.top > 0, fmt.Sprintf(" ↑ %d", m.top), "") + either(last < len(rows)-1, fmt.Sprintf(" ↓ %d", len(rows)-1-last), "") + " more "
+		a.put(x0+bw-2-runewidth.StringWidth(more), bottom+1, x0+bw-1, more, a.th.accent)
+	}
+	a.put(x0+2, y0+bh-2, maxX, m.hint, a.th.muted)
+}
+
+// drawRows draws a window's rows in r, which is the window's full width, scrolled to keep the selected
+// row in sight. It returns the last row drawn.
+func (a *app) drawRows(m *modal, rows []modalRow, r rect) int {
+	textW := r.w - 6
+	y, bottom := r.y, r.y+r.h
 	shown := max(0, bottom-y)
 	if m.sel < m.top {
 		m.top = m.sel
@@ -413,7 +431,7 @@ func (a *app) drawModals(w, h int) {
 		m.top++
 	}
 	if len(rows) == 0 {
-		a.put(x0+2, y, maxX, "No matches", a.th.muted)
+		a.put(r.x+2, y, r.x+r.w-2, "No matches", a.th.muted)
 	}
 	last := m.top - 1
 	for i := m.top; i < len(rows); i++ {
@@ -424,15 +442,11 @@ func (a *app) drawModals(w, h int) {
 		if y+rh > bottom {
 			break
 		}
-		a.drawModalRow(m, rows[i], i, rect{x0 + 1, y, bw - 2, rh})
+		a.drawModalRow(m, rows[i], i, rect{r.x + 1, y, r.w - 2, rh})
 		y += rh
 		last = i
 	}
-	if roomy && (m.top > 0 || last < len(rows)-1) { // Say that there's more, on the rule under the list.
-		more := either(m.top > 0, fmt.Sprintf(" ↑ %d", m.top), "") + either(last < len(rows)-1, fmt.Sprintf(" ↓ %d", len(rows)-1-last), "") + " more "
-		a.put(x0+bw-2-runewidth.StringWidth(more), bottom+1, x0+bw-1, more, a.th.accent)
-	}
-	a.put(x0+2, y0+bh-2, maxX, m.hint, a.th.muted)
+	return last
 }
 
 // drawButtons draws a window's buttons in a row, as [s Select]: its letter, then what it does.
@@ -493,6 +507,8 @@ func (a *app) drawModalRow(m *modal, row modalRow, i int, r rect) {
 	}
 	x := r.x + 3 // Under its section's name.
 	if row.input != nil {
+		index := i
+		a.hits = append(a.hits, hit{area: r, click: func(int, int, tcell.ModMask) { m.sel = index }}) // Into the field.
 		x = a.put(x, y, maxX, row.label+" ", a.th.icon["cyan"])
 		boxStyle := a.th.muted
 		if selected {
@@ -518,6 +534,9 @@ func (a *app) drawModalRow(m *modal, row modalRow, i int, r rect) {
 	if row.prefix != "" {
 		x = a.put(x, y, maxX, row.prefix, pick(selected, a.th.active, a.th.muted))
 	}
+	if row.mark != "" {
+		x = a.put(x, y, maxX, row.mark+" ", pick(selected, a.th.active, row.markStyle))
+	}
 	if row.hotkey != 0 {
 		hotStyle := a.th.muted
 		if selected {
@@ -525,7 +544,12 @@ func (a *app) drawModalRow(m *modal, row modalRow, i int, r rect) {
 		}
 		x = a.put(x, y, maxX, string(row.hotkey)+" ", hotStyle)
 	}
-	x = a.put(x, y, maxX, row.label, style)
+	labelEnd := maxX
+	if row.value != "" && len(row.swatches) == 0 { // Each keeps at least half the row; a short one leaves the rest.
+		room := maxX - x
+		labelEnd = x + min(runewidth.StringWidth(row.label), max(room/2, room-runewidth.StringWidth(row.value)-2))
+	}
+	x = a.put(x, y, labelEnd, runewidth.Truncate(row.label, labelEnd-x, "…"), style)
 	if len(row.swatches) > 0 {
 		sx := max(x+1, maxX-2*len(row.swatches))
 		for _, c := range row.swatches {

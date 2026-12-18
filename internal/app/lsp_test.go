@@ -123,7 +123,10 @@ func runFakeLSP(path string) {
 }
 
 // withFakeGopls puts a gopls on the PATH that runs the fake, and returns the log it writes.
-func withFakeGopls(t *testing.T, cfg fakeLSPConfig) string {
+func withFakeGopls(t *testing.T, cfg fakeLSPConfig) string { return withFakeServers(t, cfg, "gopls") }
+
+// withFakeServers puts each named command on the PATH, all running the fake and writing one log.
+func withFakeServers(t *testing.T, cfg fakeLSPConfig, commands ...string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake server is a shell script")
@@ -140,8 +143,10 @@ func withFakeGopls(t *testing.T, cfg fakeLSPConfig) string {
 		t.Fatal(err)
 	}
 	script := fmt.Sprintf("#!/bin/sh\nLAZYCODE_TEST_LSP=%q exec %q -test.run=^$\n", cfgPath, exe)
-	if err := os.WriteFile(filepath.Join(bin, "gopls"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range commands {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return cfg.Log

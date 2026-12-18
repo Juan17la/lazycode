@@ -27,7 +27,7 @@ Three ideas shape it:
 | **Runs on** | Linux, macOS and Windows, in the terminal you already use |
 | **Install** | One command, one file. No runtime, no `sudo`, no administrator |
 | **Editing** | Ordinary keys, like VS Code: multiple cursors, find and replace, undo, word wrap, mouse and drag |
-| **Languages** | Syntax colours for Go, Python, JavaScript, TypeScript, Rust, C, JSON, shell, HTML and CSS. Go to definition, rename and format through `gopls`, `pyright` and `typescript-language-server` |
+| **Languages** | Syntax colours for Go, Python, JavaScript, TypeScript, Rust, C, C++, C#, Java, PHP, Ruby, Lua, JSON, YAML, TOML, shell, HTML and CSS. Suggestions, go to definition, rename and format through each language's server, such as `gopls`, `pyright`, `typescript-language-server`, `jdtls` or `csharp-ls` |
 | **AI tools** | Claude Code, OpenCode and Codex out of the box, and any other command-line tool with a few lines of config |
 | **Terminals** | Terminal tabs and a dock under the code, for shells and servers. AI sessions have Orchestrator |
 | **Git** | Status, stage, commit, branches, merge, diffs and history. GitHub through `gh` |

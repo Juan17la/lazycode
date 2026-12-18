@@ -39,7 +39,7 @@ func (a *app) sidebarTitle(r rect) {
 
 // drawEmptySidebar says what an empty sidebar is for.
 func (a *app) drawEmptySidebar(x, y, maxX int) {
-	for i, l := range []string{"No threads yet", "n starts one", "Del removes one"} {
+	for i, l := range []string{"No threads yet", "n new thread", a.keyFor("app.bots") + " new bot"} {
 		a.put(x, y+i, maxX, l, a.th.muted)
 	}
 }

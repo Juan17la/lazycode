@@ -38,7 +38,8 @@ func TestAIModeTogglesAndComesBack(t *testing.T) {
 func TestAIModeWithNoSessions(t *testing.T) {
 	u := withTool(t, "stay", nil)
 	u.alt('a')
-	u.wait("No threads yet. ✚ New thread starts one")
+	u.wait("No threads yet. Start one:")
+	u.wait("◇ New bot")
 	u.press("n")
 	u.wait("Start a session")
 	u.press("Fake")

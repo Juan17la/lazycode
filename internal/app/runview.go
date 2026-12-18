@@ -303,15 +303,21 @@ func (p *runPage) tick(a *app, s *service) {
 func (p *runPage) add(a *app) {
 	e := p.envOf(a)
 	a.ask1Line("Command to run in "+filepath.Base(e.dir)+":", "", func(command string) {
-		s := a.runs.newService(e.dir, run.Service{Name: run.Unique(e.list(), run.NameFor(command)), Command: command, On: true}, false)
-		if e.isNew() && len(e.found) > 0 { // Part of what's being chosen.
-			e.found = append(e.found, s)
-		} else {
-			a.keepRun(e, s)
-			a.message = "Added " + s.Name + ". Enter starts it."
-		}
+		s := a.addRun(e, command, "")
 		p.choose(runRow{kind: rowService, s: s})
 	})
+}
+
+// addRun puts a command the user wrote into a folder's environment, to run in dir under it.
+func (a *app) addRun(e *runEnv, command, dir string) *service {
+	s := a.runs.newService(e.dir, run.Service{Name: run.Unique(e.list(), run.NameFor(command)), Command: command, Dir: dir, On: true}, false)
+	if e.isNew() && len(e.found) > 0 { // Part of what's being chosen.
+		e.found = append(e.found, s)
+	} else {
+		a.keepRun(e, s)
+		a.message = "Added " + s.Name + "."
+	}
+	return s
 }
 
 func (p *runPage) edit(a *app, s *service) {

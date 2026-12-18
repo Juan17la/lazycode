@@ -1314,3 +1314,23 @@ func TestWrapBreaksAndMovesByRow(t *testing.T) {
 		t.Errorf("up to the last row: %d, %d", line, col)
 	}
 }
+
+func TestWrappedRowsKeepTheIndent(t *testing.T) {
+	e := open(t, "  aaaa bbbb cccc\n                x y")
+	e.Scroll(100, 10)
+	if got := e.WrapBreaks(0, 10); !slices.Equal(got, []int{0, 7, 12}) {
+		t.Errorf("rows after the first are narrower by the indent: %v", got)
+	}
+	if got := e.WrapIndent(1, 10); got != 0 {
+		t.Errorf("an indent past half the width is dropped: %d", got)
+	}
+	e.ScrollWrapped(10, 10)
+	e.GoTo(0, 3, false)
+	e.Down(false)
+	if line, col := e.Position(); line != 0 || col != 8 {
+		t.Errorf("down keeps the place on screen: %d, %d", line, col)
+	}
+	if x, y, _ := e.ScreenCursorWrapped(10); x != 3 || y != 1 {
+		t.Errorf("cursor drawn after the indent: %d, %d", x, y)
+	}
+}

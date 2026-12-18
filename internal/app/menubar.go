@@ -634,6 +634,9 @@ func (a *app) closeSavedTabs() {
 	kept := 0
 	for _, p := range st.root.panes() {
 		for _, it := range slices.Clone(p.tabs) {
+			if it.ed == nil { // A terminal or AI tab moved here: not a code tab.
+				continue
+			}
 			if it.ed.File.Modified() && a.lastView(it) {
 				kept++
 				continue

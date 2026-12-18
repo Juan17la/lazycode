@@ -406,7 +406,7 @@ func (a *app) drawSearch(r rect) {
 // openFilePicker lists the directory's files in the switcher as soon as git or the walk has them.
 func (a *app) openFilePicker() {
 	dir := a.dirPath()
-	s := &switcher{title: "Open file (loading...)"}
+	s := &switcher{title: "Open file (loading...)", loading: true}
 	var paths []string // The real names, which the labels have cleaned for the screen.
 	s.pick = func(i int) { a.openFile(a.dir(), filepath.Join(dir, paths[i])) }
 	a.switcher = s
@@ -423,6 +423,10 @@ func (a *app) openFilePicker() {
 			for _, f := range files {
 				s.labels = append(s.labels, shown(f))
 				paths = append(paths, f)
+			}
+			s.loading = false
+			if s.queued {
+				a.choose(s)
 			}
 		})
 	}()

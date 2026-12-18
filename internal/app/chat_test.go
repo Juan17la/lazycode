@@ -97,7 +97,7 @@ func TestThreadHeaderButtons(t *testing.T) {
 
 	u.screen.SetSize(80, 25) // Narrow: the buttons shrink to their icons, and still work.
 	u.post(tcell.NewEventResize(80, 25))
-	u.waitGone("✚ New thread")
+	u.until(func() bool { return !strings.Contains(u.lineWith("No thread open"), "New thread") }) // The header's; the list has its own.
 	u.clickOn("✚  ")
 	u.wait("Plain") // The tool picker.
 }

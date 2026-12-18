@@ -68,7 +68,7 @@ func fakeServer(mode string) {
 			if len(p.ContentChanges) > 0 {
 				text = p.ContentChanges[0].Text
 			}
-			logf("%s v%d %q", m.Method, p.TextDocument.Version, text)
+			logf("%s v%d %q %s", m.Method, p.TextDocument.Version, text, m.Params)
 			if m.Method == "exit" && mode != "stubborn" {
 				return
 			}
@@ -110,7 +110,7 @@ func fakeServer(mode string) {
 			if mode != "stubborn" {
 				reply(nil)
 			}
-		case "textDocument/definition", "textDocument/rename", "textDocument/formatting":
+		case "textDocument/definition", "textDocument/rename", "textDocument/formatting", "textDocument/completion":
 			if mode == "crashlater" {
 				os.Exit(4)
 			}
@@ -564,7 +564,7 @@ func TestRoot(t *testing.T) {
 }
 
 func TestForPath(t *testing.T) {
-	for path, want := range map[string]string{"a.go": "go", "a.py": "python", "a.ts": "typescript", "a.tsx": "typescriptreact", "a.js": "javascript", "a.mjs": "javascript", "a.jsx": "javascriptreact", "a.rs": "rust", "a.zig": "", "a": ""} {
+	for path, want := range map[string]string{"a.go": "go", "a.py": "python", "a.ts": "typescript", "a.tsx": "typescriptreact", "a.js": "javascript", "a.mjs": "javascript", "a.jsx": "javascriptreact", "a.rs": "rust", "A.java": "java", "a.cs": "csharp", "a.php": "php", "a.rb": "ruby", "a.lua": "lua", "Cargo.toml": "toml", "a.zig": "", "a": ""} {
 		if _, id, _ := ForPath(path); id != want {
 			t.Errorf("%s: %q, want %q", path, id, want)
 		}

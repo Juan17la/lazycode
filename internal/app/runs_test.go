@@ -75,7 +75,7 @@ func (u *ui) waitPid(name string) int {
 func TestRunAsksOnceThenStarts(t *testing.T) {
 	u, _ := runUI(t, 120, 30, map[string]string{"Procfile.dev": loops})
 	u.wait("▶ Run")
-	u.alt('r')
+	u.run("play")
 	u.wait("Enter runs what's ticked")
 	u.wait("☑ web")
 	u.wait("echo web-up on http://localhost:5173/; while :; do echo web-line;") // In full.
@@ -107,15 +107,15 @@ func TestRunAsksOnceThenStarts(t *testing.T) {
 		t.Fatal("left running")
 	}
 
-	// Remembered: one key now.
+	// Remembered: it starts at once.
 	later := launch(t, u.dir)
-	later.alt('r')
+	later.run("play")
 	later.wait("■ 2")
 }
 
 func TestRunUntickedStaysOut(t *testing.T) {
 	u, _ := runUI(t, 120, 30, map[string]string{"Procfile.dev": loops})
-	u.alt('r')
+	u.run("play")
 	u.wait("☑ web")
 	u.clickOn("☑ web") // Its box, in the list.
 	u.wait("☐ web")
@@ -136,7 +136,7 @@ func TestRunUntickedStaysOut(t *testing.T) {
 
 func TestRunStopAndRestart(t *testing.T) {
 	u, a := runUI(t, 120, 30, map[string]string{"Procfile.dev": loops})
-	u.alt('r')
+	u.run("play")
 	u.wait("☑ web")
 	u.key(tcell.KeyEnter)
 	u.wait("2 running")
@@ -147,10 +147,13 @@ func TestRunStopAndRestart(t *testing.T) {
 		t.Fatal("stopping left a process")
 	}
 	u.wait("stopped")
-	u.alt('r') // Stopped by hand, so it stays stopped while the rest runs.
-	time.Sleep(200 * time.Millisecond)
-	u.wait("1 running")
-	u.run("play api")
+	u.alt('r') // The Run window: Run all starts what was stopped by hand too.
+	u.wait("[r Run all]")
+	u.press("r")
+	u.wait("2 running")
+	u.key(tcell.KeyEsc)
+	u.waitGone("[r Run all]")
+	u.run("play api") // Already running: nothing more starts.
 	u.wait("2 running")
 	var first time.Time
 	u.onUI(a, func() { first = a.findRun("web").started })
@@ -163,8 +166,11 @@ func TestRunStopAndRestart(t *testing.T) {
 	u.run("play stop")
 	u.waitGone("running")
 	u.wait("▶ Run")
-	u.alt('r') // With nothing running, it starts everything.
+	u.alt('r')
+	u.press("r") // Run all.
 	u.wait("2 running")
+	u.key(tcell.KeyEsc)
+	u.waitGone("[r Run all]")
 	u.press("X")
 	u.wait("▶ Run")
 	u.press("a")
@@ -181,7 +187,7 @@ func TestRunFailuresShow(t *testing.T) {
 	u.wait("broke")
 	u.key(tcell.KeyEsc)
 	u.wait("✗ 1 failed") // On the button.
-	u.alt('r')           // Runs again, and doesn't by itself.
+	u.run("play")        // Runs again, and doesn't by itself.
 	u.wait("exited 3")
 	u.press("x") // Seen to.
 	u.waitGone("1 failed")
@@ -239,7 +245,7 @@ func TestRunURLIsCopiedAndOpened(t *testing.T) {
 	u.onUI(a, func() {
 		a.runs.browse = func(url string) error { opened = url; return nil }
 	})
-	u.alt('r')
+	u.run("play")
 	u.wait("☑ web")
 	u.key(tcell.KeyEnter)
 	u.wait("1 running")
@@ -264,7 +270,7 @@ func TestRunGridAndFilter(t *testing.T) {
 		fmt.Fprintf(&procfile, "s%d: echo hello-%d; echo other; sleep 60\n", i, i)
 	}
 	u, _ := runUI(t, 130, 34, map[string]string{"Procfile.dev": procfile.String()})
-	u.alt('r')
+	u.run("play")
 	u.wait("☑ s0")
 	u.key(tcell.KeyEnter)
 	u.wait("5 running")
@@ -291,7 +297,7 @@ func TestRunGridAndFilter(t *testing.T) {
 
 func TestRunMergedLinesArePlain(t *testing.T) {
 	u, _ := runUI(t, 120, 30, map[string]string{"Procfile.dev": `a: printf '\033[31mred\033[0m \033]0;title\007done\n'; sleep 60` + "\n"})
-	u.alt('r')
+	u.run("play")
 	u.wait("☑ a")
 	u.key(tcell.KeyEnter)
 	u.wait("1 running")
@@ -303,7 +309,7 @@ func TestRunMergedLinesArePlain(t *testing.T) {
 func TestRunAt80x24(t *testing.T) {
 	u, _ := runUI(t, 80, 24, map[string]string{"Procfile.dev": loops, "Makefile": "lint:\n\techo lint\n"})
 	u.wait("▶ Run")
-	u.alt('r')
+	u.run("play")
 	u.wait("☑ web")
 	u.wait("Enter runs:")
 	u.clickOn("▶ Start") // Or its button.
@@ -331,8 +337,14 @@ func TestRunMenuAndMouse(t *testing.T) {
 	u, _ := runUI(t, 120, 30, map[string]string{"Procfile.dev": loops})
 	u.clickOn("▶ Run")
 	u.wait("☑ web")
-	u.clickOn("▶ Start all")
+	u.clickOn("[r Run all]") // In the window the button opens, which stays open.
 	u.wait("■ 2 running")
+	u.wait("Output · ")
+	u.clickOn("☑ api") // A click on a running command stops it, and another starts it.
+	u.wait("■ 1 running")
+	u.clickOn("☑ api")
+	u.wait("■ 2 running")
+	u.clickOn("[l Logs]") // All the output, on the page.
 	u.clickOn("● api")
 	u.wait("api-up")
 	u.clickOn("■ Stop x")
@@ -341,16 +353,16 @@ func TestRunMenuAndMouse(t *testing.T) {
 	u.wait("■ 2 running")
 	u.clickOn("× Close")
 	u.wait("Files")
-	u.clickOn("■ 2 running") // The menu bar's.
-	u.wait("■ Stop all")
-	u.clickOn("■ Stop all")
-	u.wait("▶ Run")
+	u.clickOn("■ 2 running") // The menu bar's, which opens the window.
+	u.clickOn("[s Stop all]")
+	u.waitGone("running") // Not on the menu bar, nor beside either command.
+	u.waitCount("○ ☑ ", 2)
 }
 
 // A folder that isn't here any more doesn't start, and says so.
 func TestRunFolderMissing(t *testing.T) {
 	u, _ := runUI(t, 120, 30, map[string]string{"web/Procfile": "web: sleep 60\n"})
-	u.alt('r')
+	u.run("play")
 	u.wait("☑ web")
 	u.key(tcell.KeyEnter)
 	u.wait("1 running")
@@ -360,6 +372,7 @@ func TestRunFolderMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.alt('r')
+	u.press("r")
 	u.wait("couldn't start")
 }
 
@@ -373,7 +386,7 @@ func TestRunBrokenFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("[[broken"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	u.alt('r')
+	u.run("play")
 	u.wait("directories.toml:")
 	u.wait("☑ web")
 	u.key(tcell.KeyEnter)
@@ -404,7 +417,7 @@ func TestRunOldPlayCommand(t *testing.T) {
 	if err := os.WriteFile(path, fmt.Appendf(nil, "[[directory]]\npath = %q\nplay = \"echo old-one; sleep 60\"\n", u.dir), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	u.alt('r')
+	u.run("play")
 	u.wait("1 running")
 	u.wait("1 more found")
 	u.key(tcell.KeyHome)
@@ -430,7 +443,7 @@ func TestRunAcrossProjects(t *testing.T) {
 	u.key(tcell.KeyEnter)
 	u.wait("second ›")
 	u.wait("■ 1") // Still counted, and listed.
-	u.alt('r')
+	u.run("play")
 	u.wait("Command to run here:")
 	u.key(tcell.KeyEsc)
 	u.wait("● echo")
@@ -442,7 +455,7 @@ func TestRunAcrossProjects(t *testing.T) {
 	u.press("first")
 	u.key(tcell.KeyEnter)
 	u.wait("first ›")
-	u.alt('r')
+	u.run("play")
 	u.wait("● echo")
 	pid2 := 0
 	u.until(func() bool { pid2 = u.waitPid("server.pid"); return pid2 != pid })
@@ -452,4 +465,32 @@ func TestRunAcrossProjects(t *testing.T) {
 	u.wait("Closed first.")
 	u.until(func() bool { return processGone(pid2) && processGone(pid) })
 	u.waitGone("■ 1")
+}
+
+// The Run button opens a small window: commands are added with the folder each runs in, and Run starts them together.
+func TestRunWindowAddsAndRunsTogether(t *testing.T) {
+	u, a := runUI(t, 120, 30, map[string]string{"api/keep": "", "web/keep": ""})
+	u.clickOn("▶ Run")
+	u.wait("Nothing to run here yet.")
+	add := func(command, folder string) {
+		u.press("a")
+		u.wait("+ Add command")
+		u.press(command)
+		u.key(tcell.KeyTab)
+		u.key(tcell.KeyBackspace) // The folder starts as ".".
+		u.press(folder)
+		u.key(tcell.KeyEnter)
+		u.wait("in " + folder + "/")
+	}
+	add("pwd >where.txt; sleep 60", "web")
+	add("pwd >where.txt; sleep 60", "api")
+	u.press("r")
+	u.wait("■ 2 running")
+	u.waitFile("web/where.txt", filepath.Join(u.dir, "web")+"\n")
+	u.waitFile("api/where.txt", filepath.Join(u.dir, "api")+"\n")
+	u.onUI(a, func() {
+		if list, _ := a.playSaved.Services(u.dir); len(list) != 2 || list[0].Dir != "web" || list[1].Dir != "api" {
+			t.Errorf("remembered %+v", list)
+		}
+	})
 }

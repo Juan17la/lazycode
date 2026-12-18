@@ -95,15 +95,6 @@ func TestVarsAndArgs(t *testing.T) {
 	}
 }
 
-func TestTemplateLoads(t *testing.T) {
-	dir := t.TempDir()
-	write(t, dir, "mine.md", Template("mine"))
-	s := Load(dir)
-	if len(s.Errs) > 0 || s.Find("mine") == nil || s.Find("mine").Name != "mine" {
-		t.Fatalf("template: %v", s.Errs)
-	}
-}
-
 func TestFileRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	all := Load()
@@ -196,5 +187,36 @@ func TestArgsEveryTool(t *testing.T) {
 	got[0] = "changed"
 	if b.Args[0] != "--a" {
 		t.Error("CommandArgs handed out the bot's own slice")
+	}
+}
+
+func TestSectionsStepsAndRules(t *testing.T) {
+	s := Load()
+	qa := s.Find("qa")
+	parts := Sections(qa.Prompt)
+	if len(parts) != 3 || parts[0].Title != "" || parts[1].Title != "How you work" || parts[2].Title != "Rules" {
+		t.Fatalf("sections: %+v", parts)
+	}
+	if !strings.HasPrefix(parts[0].Text, "You find out whether") {
+		t.Errorf("the role's text: %q", parts[0].Text)
+	}
+	steps := Steps(qa.Prompt)
+	if len(steps) != 6 || steps[0] != "Learn the behavior." || steps[5] != "Report bugs, don't hide them." {
+		t.Errorf("steps: %q", steps)
+	}
+	rules := Rules(qa.Prompt)
+	if len(rules) != 4 || !strings.HasPrefix(rules[1], "Never weaken") {
+		t.Errorf("rules: %q", rules)
+	}
+	for _, b := range s.Bots { // Every built-in bot has a method and rules to show.
+		if len(Steps(b.Prompt)) < 3 || len(Rules(b.Prompt)) == 0 || len(Sections(b.Prompt)) < 3 {
+			t.Errorf("%s: %d steps, %d rules, %d sections", b.ID, len(Steps(b.Prompt)), len(Rules(b.Prompt)), len(Sections(b.Prompt)))
+		}
+	}
+	if got := Sections("just text"); len(got) != 1 || got[0].Text != "just text" {
+		t.Errorf("no headings: %+v", got)
+	}
+	if got := Sections("# Only a heading\n## Part\nbody"); len(got) != 1 || got[0].Title != "Part" {
+		t.Errorf("heading with no role text: %+v", got)
 	}
 }

@@ -288,37 +288,77 @@ func File(b *Bot) string {
 	return "+++\n" + buf.String() + "+++\n" + b.Prompt + "\n"
 }
 
-// Template is a new bot's file, with every field explained.
-func Template(name string) string {
-	return `+++
-name = "` + name + `"
-badge = "` + strings.ToUpper(name[:min(2, len(name))]) + `"   # two letters
-summary = "What this bot does, in one line"
-tool = ""          # a tool's name, such as "Claude Code" or "Codex"; empty = the default tool
-model = ""         # passed to the tool; empty = the tool's default
-mode = "edit"      # plan: read only · edit: may change files · ask: the tool asks for each change
-worktree = true    # start on a new branch, bots/<task>
-starters = ["A task this bot is often given"]
-args = []          # extra flags for the tool
-# extends = "qa"   # start from another bot: the text below is then added to its prompt
-+++
-# Your role: ` + name + `
-
-Say what this bot owns, then how it works, step by step:
-
-1. …
-2. …
-
-## Rules
-
-- What it must never do.
-- What its report must add.
-`
-}
-
 func either(cond bool, a, b string) string {
 	if cond {
 		return a
 	}
 	return b
+}
+
+// Section is a part of a role's prompt: the role itself first, with no title, then one per heading.
+type Section struct{ Title, Text string }
+
+// Sections splits a prompt at its headings, after the first line's. Each heading's text is its Title,
+// without the #s, and the text under it is Text.
+func Sections(prompt string) []Section {
+	lines := strings.Split(strings.TrimSpace(prompt), "\n")
+	out := []Section{{}}
+	var text []string
+	flush := func() { out[len(out)-1].Text = strings.TrimSpace(strings.Join(text, "\n")); text = nil }
+	for i, line := range lines {
+		if i > 0 && (strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "# ")) {
+			flush()
+			out = append(out, Section{Title: strings.TrimSpace(strings.TrimLeft(line, "#"))})
+			continue
+		}
+		if i == 0 && strings.HasPrefix(line, "# ") {
+			continue // The role's own heading, such as "# Your role: QA engineer".
+		}
+		text = append(text, line)
+	}
+	flush()
+	if out[0].Text == "" && len(out) > 1 {
+		out = out[1:]
+	}
+	return out
+}
+
+// Steps are a prompt's numbered lines, each cut to its bold lead-in where it has one, such as
+// "Learn the behavior." from "1. **Learn the behavior.** Read the code…".
+func Steps(prompt string) []string {
+	return listed(prompt, func(line string) (string, bool) {
+		dot := strings.Index(line, ". ")
+		if dot < 1 || dot > 3 || strings.TrimLeft(line[:dot], "0123456789") != "" {
+			return "", false
+		}
+		return line[dot+2:], true
+	})
+}
+
+// Rules are the bullet points under a prompt's Rules heading.
+func Rules(prompt string) []string {
+	for _, s := range Sections(prompt) {
+		if strings.EqualFold(s.Title, "Rules") {
+			return listed(s.Text, func(line string) (string, bool) { return strings.CutPrefix(line, "- ") })
+		}
+	}
+	return nil
+}
+
+// listed takes each line item matches, keeping a bold lead-in alone when there is one.
+func listed(text string, item func(string) (string, bool)) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		rest, ok := item(strings.TrimSpace(line))
+		if !ok {
+			continue
+		}
+		if lead, ok := strings.CutPrefix(rest, "**"); ok {
+			if bold, _, found := strings.Cut(lead, "**"); found {
+				rest = bold
+			}
+		}
+		out = append(out, strings.TrimSpace(rest))
+	}
+	return out
 }

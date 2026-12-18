@@ -21,6 +21,9 @@ import (
 // runFakeTool plays an AI tool: it shows its arguments, and how it's started says what it does.
 func runFakeTool(mode string) {
 	fmt.Println("tool args:", strings.Join(os.Args[1:], " "))
+	if path := os.Getenv("LAZYCODE_TEST_ARGS_FILE"); path != "" { // For args too long to stay on screen.
+		os.WriteFile(path, []byte(strings.Join(os.Args[1:], "\n")), 0o644) //nolint:errcheck,gosec // A test reads it.
+	}
 	fmt.Println("cwd:", filepath.Base(mustGetwd()))
 	if os.Getenv("CLAUDECODE") != "" {
 		fmt.Println("INHERITED CLAUDECODE")
@@ -573,15 +576,17 @@ func echoCommand(text string) string {
 
 func TestPlayRunsThenRemembers(t *testing.T) {
 	u := prePlay(t, nil)
-	u.alt('r')
+	u.run("play")
 	u.wait("Command to run here:")
 	u.sendLine(echoCommand("first-run"))
 	u.wait("● echo") // Running, on the page.
 
-	// Pressing it again goes to the page, and doesn't start another (Q-57).
+	// Pressing it again shows it running, and doesn't start another (Q-57). Logs goes to the page.
 	u.alt('e')
 	u.wait("Files")
 	u.alt('r')
+	u.wait("● ☑ echo")
+	u.press("l")
 	u.wait("● echo")
 	u.key(tcell.KeyEnter) // Types in it.
 	u.wait("Keys go to the command")
@@ -610,7 +615,7 @@ func TestWrapText(t *testing.T) {
 
 func TestPlayDetects(t *testing.T) {
 	u := prePlay(t, map[string]string{"go.mod": "module x\n", "main.go": "package main\n"})
-	u.alt('r')
+	u.run("play")
 	u.wait("go run .")
 	u.wait("Enter runs what's ticked") // And nothing has run.
 }
@@ -621,8 +626,9 @@ func TestPlayWithACommandGoesToIt(t *testing.T) {
 	u.wait("● echo")
 	u.alt('e')
 	u.wait("Files")
-	u.alt('r') // Still running, so it goes there.
-	u.wait("● echo")
+	u.alt('r') // Still running, as the window shows.
+	u.wait("● ☑ echo")
+	u.key(tcell.KeyEsc)
 	u.run("play " + echoCommand("one"))
 	u.wait("● echo")
 }
@@ -636,17 +642,19 @@ func TestPlayRunsAgainOnceFinished(t *testing.T) {
 	u.waitFile("runs.txt", "ran\n")
 	u.wait("exited 0")
 	u.alt('r')
+	u.wait("○ ☑ echo") // Ended, in the window.
+	u.press("r")
 	u.waitFile("runs.txt", "ran\nran\n")
 }
 
 func TestCommandBarInputCancels(t *testing.T) {
 	u := prePlay(t, nil)
-	u.alt('r')
+	u.run("play")
 	u.wait("Command to run here:")
 	u.press("nope")
 	u.key(tcell.KeyEsc)
 	u.waitGone("Command to run here:")
-	u.alt('r') // Not remembered.
+	u.run("play") // Not remembered.
 	u.wait("Command to run here:")
 }
 

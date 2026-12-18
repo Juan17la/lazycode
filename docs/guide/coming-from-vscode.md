@@ -34,7 +34,7 @@ Typing works the way you expect: arrow keys, Shift to select, Ctrl+C, X and V, C
 | Ctrl+Shift+`, new terminal | `:term` opens a shell in a tab. Ctrl+Space leaves a terminal tab, and goes back in |
 | Ctrl+Shift+G, source control | Alt+G, or `:git` |
 | Workspaces with several folders | Projects: Alt+Shift+P and Alt+Shift+F, or `:project new NAME`, `:dir add PATH`. Alt+P and Alt+D switch |
-| Run button, tasks | Alt+R, the ▶ Run button, or `:play` opens Run: what the directory's project runs, started and watched, with each one's log |
+| Run button, tasks | Alt+R or the ▶ Run button opens the Run window: the folder's commands, each in its own folder, started together and watched; `:play` starts them at once |
 | Extensions | None yet. Plugins are planned |
 | Settings UI, settings.json | `:config` opens `config.toml`. `:config keys` opens `keys.toml` |
 

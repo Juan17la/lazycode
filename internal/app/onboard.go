@@ -255,7 +255,10 @@ func (a *app) drawOnboard(w, h int) {
 		notes = append(notes, tips...) // On a short screen the tips go; what's disclosed stays (Q-79).
 	}
 	notes = append(notes, rest...)
-	x0, y := (w-width)/2, max(0, (h-(8+len(o.tools)+len(notes)))/2)
+	// On a short screen the language list scrolls, so that Continue stays on it.
+	shown := max(1, min(len(o.tools), h-10-len(notes)))
+	first := min(max(0, o.row-rowTools-shown+1), len(o.tools)-shown)
+	x0, y := (w-width)/2, max(0, (h-(8+shown+len(notes)))/2)
 	maxX := x0 + width
 
 	a.hits = append(a.hits[:0], hit{area: rect{0, 0, w, h}, click: func(int, int, tcell.ModMask) {}})
@@ -281,14 +284,15 @@ func (a *app) drawOnboard(w, h int) {
 		line(text, style)
 	}
 
-	a.frame(rect{x0 - 2, y - 1, width + 4, 10 + len(o.tools) + len(notes)}, a.th.borderFocus)
+	a.frame(rect{x0 - 2, y - 1, width + 4, 10 + shown + len(notes)}, a.th.borderFocus)
 	line("✻ Welcome to LazyCode", a.th.accent)
 	y++
 	option(rowTheme, "Theme      "+either(o.light, "Dark   [Light]", "[Dark]  Light"))
 	option(rowAutoSave, "Auto-save  "+either(o.autoSave, "Off    [On]", "[Off]   On"))
 	y++
 	line("Language tools", a.th.primary.Bold(true))
-	for i, t := range o.tools {
+	for i := first; i < first+shown; i++ {
+		t := o.tools[i]
 		box := either(t.picked || t.status == "installed", "[x]", "[ ]")
 		option(rowTools+i, fmt.Sprintf("%s %-15s %-27s %s", box, t.Name, t.Server.Name, t.status))
 	}

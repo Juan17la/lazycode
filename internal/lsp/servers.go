@@ -35,7 +35,9 @@ var (
 		Markers:  []string{"pyrightconfig.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"},
 		Settings: map[string]any{"python": map[string]any{"analysis": map[string]any{"autoImportCompletions": true, "autoSearchPaths": true}}}}
 	tsserver = Server{Name: "typescript-language-server", Command: "typescript-language-server", Args: []string{"--stdio"},
-		Installs: []string{npmGlobal("typescript-language-server typescript"), "brew install typescript-language-server"},
+		// shortcut: TypeScript 7 dropped the tsserver this server drives, so 6 is pinned; move on
+		// when typescript-language-server supports 7, or to TypeScript's own server.
+		Installs: []string{npmGlobal("typescript-language-server typescript@6"), "brew install typescript-language-server"},
 		Markers:  []string{"tsconfig.json", "jsconfig.json", "package.json"},
 		// Suggestions from modules not imported yet, which add the import, as VS Code makes them.
 		InitOptions: map[string]any{"preferences": map[string]any{
@@ -59,6 +61,18 @@ var (
 		Installs: []string{npmGlobal("bash-language-server"), "brew install bash-language-server"}}
 	yamlServer = Server{Name: "yaml-language-server", Command: "yaml-language-server", Args: []string{"--stdio"},
 		Installs: []string{npmGlobal("yaml-language-server"), "brew install yaml-language-server"}}
+	jdtls = Server{Name: "jdtls", Command: "jdtls", Installs: []string{"brew install jdtls"},
+		Markers: []string{"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"}}
+	csharpLS = Server{Name: "csharp-ls", Command: "csharp-ls",
+		Installs: []string{"dotnet tool install --global csharp-ls"}, Markers: []string{"global.json", "Directory.Build.props"}}
+	intelephense = Server{Name: "intelephense", Command: "intelephense", Args: []string{"--stdio"},
+		Installs: []string{npmGlobal("intelephense")}, Markers: []string{"composer.json"}}
+	rubyLSP = Server{Name: "ruby-lsp", Command: "ruby-lsp",
+		Installs: []string{"gem install ruby-lsp", "brew install ruby-lsp"}, Markers: []string{"Gemfile", ".ruby-version"}}
+	luaLS = Server{Name: "lua-language-server", Command: "lua-language-server",
+		Installs: []string{"brew install lua-language-server"}, Markers: []string{".luarc.json", ".luarc.jsonc"}}
+	taplo = Server{Name: "taplo", Command: "taplo", Args: []string{"lsp", "stdio"},
+		Installs: []string{"cargo install taplo-cli --locked --features lsp", "brew install taplo"}, Markers: []string{".taplo.toml", "taplo.toml"}}
 )
 
 // npmGlobal installs npm packages for this user. Outside Windows npm's global folder is often the
@@ -87,10 +101,18 @@ func (s Server) InstallCommand() (command, needs string) {
 	return "", strings.Join(tools, " or ")
 }
 
-// Installed reports whether the server's command is on PATH.
+// Installed reports whether the server's command is on PATH. rustup puts a rust-analyzer there
+// that only says it isn't installed until its component is added, so rustup is asked about that one.
 func (s Server) Installed() bool {
-	_, err := exec.LookPath(s.Command)
-	return err == nil
+	path, err := exec.LookPath(s.Command)
+	if err != nil {
+		return false
+	}
+	rustup, err := exec.LookPath("rustup")
+	if s.Name != rustAnalyzer.Name || err != nil || filepath.Dir(rustup) != filepath.Dir(path) {
+		return true
+	}
+	return exec.Command(rustup, "which", s.Command).Run() == nil
 }
 
 // Language is a language with a server configured by default (FR-4.1).
@@ -101,7 +123,8 @@ type Language struct {
 
 // Languages is what onboarding offers to install.
 var Languages = []Language{{"Go", gopls}, {"Python", pyright}, {"TypeScript, JS", tsserver}, {"Rust", rustAnalyzer},
-	{"C, C++", clangd}, {"HTML, CSS, JSON", jsonServer}, {"Shell", bashServer}, {"YAML", yamlServer}}
+	{"C, C++", clangd}, {"Java", jdtls}, {"C#", csharpLS}, {"PHP", intelephense}, {"Ruby", rubyLSP}, {"Lua", luaLS},
+	{"HTML, CSS, JSON", jsonServer}, {"Shell", bashServer}, {"YAML", yamlServer}, {"TOML", taplo}}
 
 type added struct {
 	srv Server
@@ -204,6 +227,18 @@ func builtIn(ext string) (srv Server, languageID string, ok bool) {
 		return bashServer, "shellscript", true
 	case ".yaml", ".yml":
 		return yamlServer, "yaml", true
+	case ".java":
+		return jdtls, "java", true
+	case ".cs":
+		return csharpLS, "csharp", true
+	case ".php":
+		return intelephense, "php", true
+	case ".rb", ".rake", ".gemspec":
+		return rubyLSP, "ruby", true
+	case ".lua":
+		return luaLS, "lua", true
+	case ".toml":
+		return taplo, "toml", true
 	}
 	return Server{}, "", false
 }

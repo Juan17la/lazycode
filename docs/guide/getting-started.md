@@ -51,11 +51,11 @@ Alt+A switches the whole window between Code and Orchestrator, also from the ◆
 
 ## Running your project
 
-Alt+R, the ▶ Run button on the menu bar, or `:play` opens Run for the current directory. LazyCode finds what runs the project from its files (the scripts in package.json, a Makefile, a Procfile, a Docker Compose file and so on), suggests the development command first, and asks you to confirm each command once, before its first run. What's ticked starts together, and each command runs in a terminal of its own, with its log, its address once it prints a local one (`o` copies it and opens it), and a grid of the screens (`g`). `x` stops one, and `X` stops what runs in the project. Closing the page leaves them running; quitting stops them. `:play cargo build` sets a different command and remembers it.
+Alt+R, or the ▶ Run button on the menu bar, opens the Run window over whatever you're doing. It lists the folder's commands, each with the folder it runs in and whether it's running, and shows the last lines the chosen one printed. **Add command** takes a command and its folder, such as `npm run dev` in `web/` and `docker compose up db` at the top. **Run all** starts the ticked ones together, Enter (or a click) starts or stops one, Space ticks it, `e` edits it, and **Logs** opens the page with all the output, a grid of the screens (`g`) and each one's local address (`o` copies it and opens it). The first time, the window lists what LazyCode found in the project's files (the scripts in package.json, a Makefile, a Procfile, a Docker Compose file and so on), and asks you to confirm each command once, before its first run. Closing the window leaves them running; quitting stops them. `:play` starts the remembered ones at once, and `:play cargo build` sets a different command and remembers it.
 
 ## Git and language tools
 
-Alt+G shows Git: S stages, U unstages, C commits, P pushes, L pulls, F fetches, B switches branch. In a Go, Python, JavaScript, TypeScript, Rust, C or C++, HTML, CSS, JSON, shell or YAML file, F12 goes to a definition, F2 renames, F3 formats, F8 goes to the next problem and Alt+I shows the docs, if the language's server is installed.
+Alt+G shows Git: S stages, U unstages, C commits, P pushes, L pulls, F fetches, B switches branch. In a Go, Python, JavaScript, TypeScript, Rust, C or C++, Java, C#, PHP, Ruby, Lua, HTML, CSS, JSON, shell, YAML or TOML file, F12 goes to a definition, F2 renames, F3 formats, F8 goes to the next problem and Alt+I shows the docs, if the language's server is installed.
 
 ## Where next
 

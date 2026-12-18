@@ -665,6 +665,9 @@ func (a *app) drawSessions(r rect) {
 		area: rect{r.x, y0, r.w, rows},
 		click: func(_, y int, _ tcell.ModMask) {
 			if i := top + y - y0; i >= 0 && i < len(list) {
+				if a.pageDocked() { // Back from Bots to the thread clicked.
+					a.closePage()
+				}
 				s.sel = i
 				a.doInSessionsView("tree.select")
 			}

@@ -23,7 +23,7 @@ func (a *app) do(action string) bool {
 	}
 	switch action {
 	case "run.play":
-		a.playCommand("")
+		a.runButtonPressed()
 	case "ai.mode":
 		a.toggleAIMode()
 	case "view.sessions": // The threads, in Orchestrator's sidebar.

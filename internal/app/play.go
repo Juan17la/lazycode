@@ -2,10 +2,14 @@ package app
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Juan17la/lazycode/internal/run"
+	"github.com/mattn/go-runewidth"
 )
 
 // playCommand is :play (Q-56, Q-57): alone, it shows Run and starts the folder's environment. With one
@@ -64,6 +68,175 @@ func (a *app) openRun() {
 		return
 	}
 	a.ask1Line("Command to run here:", "", func(typed string) { a.rememberAndRun(dir, typed) })
+}
+
+// runButtonPressed is Run on the menu bar, and its key: the Run window, over whatever is open.
+func (a *app) runButtonPressed() {
+	e := a.runEnv(a.dirPath())
+	if !slices.ContainsFunc(e.services, func(s *service) bool { return s.it != nil }) {
+		delete(a.runs.envs, e.dir) // Read again, in case it was changed outside.
+		e = a.runEnv(e.dir)
+	}
+	a.detectRuns(e)
+	a.openRunSetup(e)
+}
+
+// runLogLines is how much of the chosen command's output the Run window shows.
+const runLogLines = 6
+
+// openRunSetup is the Run window: a folder's commands, each with its state and the folder it runs in,
+// and the output of the one chosen. Everything is started, stopped and added here; Logs opens the
+// page with all the output. Until something is remembered, what the project's files offer is listed.
+func (a *app) openRunSetup(e *runEnv) {
+	list := func() []*service { return pick(e.isNew(), e.found, e.services) }
+	var chosen *service // Whose output shows under the list.
+	toggle := func(s *service) {
+		if s.running() && !s.stopping {
+			a.stopRun(s)
+			return
+		}
+		a.confirmRun(s, func() { a.startRun(s) }) // While it's stopping, it starts again once it has.
+	}
+	stopAll := func() {
+		for _, s := range e.services {
+			if s.running() && !s.stopping {
+				a.stopRun(s)
+			}
+		}
+	}
+	logs := func() {
+		a.closeModal(false)
+		if chosen != nil && chosen.saved {
+			a.showRun(chosen)
+			return
+		}
+		a.openPage(a.runs)
+	}
+	edit := func() {
+		if chosen != nil {
+			a.openEditRun(e, chosen)
+		}
+	}
+	a.openModal(&modal{title: "▶ Run " + filepath.Base(e.dir), width: 88,
+		hint: "Enter start or stop   Space tick   Del remove   Esc close",
+		buttons: []modalButton{
+			{"Run all", 'r', func() { a.startEnv(e, true) }},
+			{"Stop all", 's', stopAll},
+			{"Add command", 'a', func() { a.openAddRun(e) }},
+			{"Edit", 'e', edit},
+			{"Logs", 'l', logs},
+		},
+		build: func() []modalRow {
+			a.runs.drawn.Store(time.Now().UnixNano()) // So output draws the window again while it's open.
+			services := list()
+			if !slices.Contains(services, chosen) {
+				chosen = nil
+				if len(services) > 0 {
+					chosen = services[0]
+				}
+			}
+			var rows []modalRow
+			for _, s := range services {
+				mark, style, state := a.runMark(s)
+				rows = append(rows, modalRow{
+					mark: mark, markStyle: style,
+					label:  either(s.On, "☑ ", "☐ ") + s.Name + "   " + s.where(),
+					value:  state,
+					run:    func() { chosen = s; toggle(s) },
+					change: func(int) { chosen = s; a.tickRun(e, s) },
+					moved:  func() { chosen = s },
+					remove: func() { a.runs.remove(a, s) },
+				})
+			}
+			if len(rows) == 0 {
+				rows = append(rows, modalRow{label: "Nothing to run here yet. Add a command, such as npm run dev, and the folder it runs in. Each one you add runs beside the others."})
+			}
+			rows = append(rows, modalRow{label: "+ Add command…", action: true, run: func() { a.openAddRun(e) }})
+			if chosen != nil {
+				rows = append(rows, modalRow{label: "Output · " + chosen.Name, header: true})
+				var lines []run.Line
+				if chosen.log != nil {
+					lines = chosen.log.Last(runLogLines, "")
+				}
+				if len(lines) == 0 {
+					rows = append(rows, modalRow{label: either(chosen.it == nil, "Not started yet. Enter starts it.", "Nothing printed yet.")})
+				}
+				for _, l := range lines {
+					rows = append(rows, modalRow{label: runewidth.Truncate(l.Text, 78, "…")})
+				}
+			}
+			return rows
+		}})
+}
+
+// tickRun puts a command in or out of what Run all starts.
+func (a *app) tickRun(e *runEnv, s *service) {
+	s.On = !s.On
+	if s.saved {
+		a.saveRuns(e)
+	}
+}
+
+// openEditRun changes what a command runs and where.
+func (a *app) openEditRun(e *runEnv, s *service) {
+	command, folder := s.Command, either(s.Dir == "", ".", filepath.FromSlash(s.Dir))
+	a.openRunForm("✎ Edit "+s.Name, "Save", e, &command, &folder, func(typed, dir string) {
+		if typed == s.Command && dir == s.Dir {
+			return
+		}
+		s.Command, s.Dir = typed, dir
+		if s.saved {
+			a.saveRuns(e)
+		} else {
+			s.Kind, s.On = "", true // The user's own now.
+		}
+		a.message = either(s.running(), "Saved. Enter on it restarts it with that.", "Saved.")
+		if s.running() {
+			a.restartRun(s)
+		}
+	})
+}
+
+// openAddRun asks for a command and the folder, under e's, that it runs in.
+func (a *app) openAddRun(e *runEnv) {
+	command, folder := "", "."
+	a.openRunForm("+ Add command", "Add", e, &command, &folder, func(typed, dir string) { a.addRun(e, typed, dir) })
+}
+
+// openRunForm asks for a command and its folder, which has to be in e's, and gives them to done.
+func (a *app) openRunForm(title, verb string, e *runEnv, command, folder *string, done func(command, dir string)) {
+	submit := func() {
+		typed := strings.TrimSpace(*command)
+		if typed == "" {
+			a.message = "Write the command to run."
+			return
+		}
+		path := *folder
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(e.dir, path)
+		}
+		rel, err := filepath.Rel(e.dir, path)
+		if info, statErr := os.Stat(path); err != nil || statErr != nil || !info.IsDir() || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			a.message = *folder + " isn't a folder in " + filepath.Base(e.dir) + "."
+			return
+		}
+		a.closeModal(false)
+		done(typed, either(rel == ".", "", filepath.ToSlash(rel)))
+	}
+	a.openModal(&modal{title: title, hint: "Enter " + strings.ToLower(verb) + "   Tab next field   Esc cancel", width: 72, submit: submit, build: func() []modalRow {
+		return []modalRow{
+			{label: "Command", input: command},
+			{label: "Folder ", input: folder},
+			{label: "▸ Browse for a folder…", run: func() {
+				a.openFolderBrowser("Folder it runs in", "Run it here", e.dir, func(path string) {
+					if rel, err := filepath.Rel(e.dir, path); err == nil {
+						*folder = rel
+					}
+				})
+			}},
+			{label: "✓ " + verb, run: submit},
+		}
+	}})
 }
 
 // showRun opens the page on a service.

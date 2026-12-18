@@ -1,6 +1,6 @@
 # Lazy Bots
 
-**Status:** B1 to B3 built, 2026-12-17: `internal/bots` and `internal/app/bots.go`. The gallery opens with Alt+B, `:bots`, ◆ › Start a Bot… or the ◇ Bots button in Orchestrator's header. Starting a bot is tested with a fake tool; a real Claude Code run is not (its login here had expired). Codex's flags are untested, as it isn't installed. B4 to B7 are next.
+**Status:** B1 to B3 built, 2026-12-17: `internal/bots` and `internal/app/bots.go`. The bots open with Alt+B, `:bots`, ◆ › Start a Bot… or ◇ New bot in Orchestrator; making your own is in steps (2026-12-18). Starting a bot is tested with a fake tool; a real Claude Code run is not (its login here had expired). Codex's flags are untested, as it isn't installed. B4 to B7 are next.
 
 ## What it is
 
@@ -120,7 +120,7 @@ extends = "qa"
 
 ### Level 3: replace it, or make a new bot
 
-A file without `extends` is a whole bot. **Duplicate** in the gallery copies a built-in into `.lazycode/bots/` for editing; **New bot** writes a template with every field commented. A new role, such as `mobile.md`, `data.md` or `migrations.md`, needs no code.
+A file without `extends` is a whole bot. **Make your own** writes one in steps, with no file to edit (see below); **Duplicate** (`d`) copies a bot's whole file into `.lazycode/bots/` for those who'd rather edit it. A new role, such as `mobile.md`, `data.md` or `migrations.md`, needs no code.
 
 ### Variables
 
@@ -138,56 +138,56 @@ The skills feature already finds prompts you repeat (`session.Repeats`). A repea
 
 Everything lives in the Orchestrator workspace and reuses what's there: pages (`page.go`, like the usage page), modals, the switcher, themes, threads and worktrees.
 
-### Bots gallery
+### Choosing a bot
 
-`Bots ▸ All bots`, or Enter on the sidebar's **Bots** header. It's a page in the main area:
-
-```text
-┌ ◆ Orchestrator ▾  File  Thread  Bots  View ──────────────────────────────────────────────┐
-│ Bots · lazycode                                            / filter   n new   ? keys     │
-│                                                                                          │
-│ ┌──────────────────────────────┐ ┌──────────────────────────────┐ ┌────────────────────┐ │
-│ │ AR  Architect          plan  │ │ BL  Builder            edit  │ │ DB  Debugger  edit │ │
-│ │ Turns a goal into a plan the │ │ Builds a feature end to end: │ │ Reproduces a bug,  │ │
-│ │ other bots can build         │ │ code, tests and wiring       │ │ finds the root …   │ │
-│ │ Claude Code · no branch      │ │ Claude Code · own branch     │ │ Codex · own branch │ │
-│ └──────────────────────────────┘ └──────────────────────────────┘ └────────────────────┘ │
-│ ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌──────────────────────────────┐ ┌────────────────────┐ │
-│ ┃ QA  QA engineer     edit  ✎  ┃ │ UI  UI engineer        edit  │ │ RV  Reviewer  plan │ │
-│ ┃ Finds what's untested, writes┃ │ Builds and polishes screens  │ │ Reviews a branch … │ │
-│ ┃ the tests, runs everything   ┃ │ with the project's components│ │                    │ │
-│ ┃ Claude Code · own branch     ┃ │ Claude Code · own branch     │ │ Claude Code        │ │
-│ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └──────────────────────────────┘ └────────────────────┘ │
-│  …                                                                                       │
-├──────────────────────────────────────────────────────────────────────────────────────────┤
-│ Enter start   e edit   d duplicate   p preview prompt   x reset to built-in              │
-└──────────────────────────────────────────────────────────────────────────────────────────┘
-```
-
-Cards flow into as many columns as fit (one on a narrow terminal). `✎` marks a bot you changed, and the badge takes the theme's accent color. Arrows or the mouse move between cards.
-
-### Starting a bot
-
-Enter on a card opens a modal:
+Orchestrator's sidebar has two buttons over the threads, **✚ New thread** and **◇ New bot**, and the header has the same two. New bot (or Alt+B, or `:bots`) shows the bots as cards in the main area, beside the threads, so going back to a thread is one click on it:
 
 ```text
-            ┌ QA  Start QA engineer ─────────────────────────────────────────┐
-            │ Task                                                           │
-            │ ┌────────────────────────────────────────────────────────────┐ │
-            │ │ Test the retry logic in client.go, especially timeouts▏    │ │
-            │ └────────────────────────────────────────────────────────────┘ │
-            │ ▸ Test the changes on this branch                              │
-            │ ▸ Write tests for …                                            │
-            │ ▸ What's untested in … and does it work?                       │
-            │                                                                │
-            │ Tool   Claude Code ▾    Model  default ▾    Mode  edit ▾       │
-            │ [x] Own branch  bots/test-the-retry-logic                      │
-            │                                                                │
-            │                       p preview prompt    Esc cancel   ⏎ Start │
-            └────────────────────────────────────────────────────────────────┘
+ ✻ Threads 1          ┃ Choose a bot · 10 teammates · each works on its own thread, with its own method
+ ✚ New thread ◇ New bot ▤ ┃ ╭─ AR  Architect ───── plan ─╮ ╭─ BL  Builder ─────── edit ─╮ ╭─ DB  Debugger ── edit ─╮
+ ▾ work               ┃ │ Turns a goal into a plan   │ │ Builds a feature end to    │ │ Reproduces a bug, …    │
+   ✻ QA: Retry tests  ┃ │ Claude Code · this branch  │ │ Claude Code · own branch   │ │ Claude Code · own …    │
+                      ┃ ╰────────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────╯
+                      ┃   …                            ╭─ ✚ Make your own ──────────╮
+                      ┃                                │ Start from one of these, … │
 ```
 
-Starters fill the task box (Tab or a click). The options are set from the bot file and can be changed for this run only. Ctrl+Enter starts the bot with no further questions.
+One click (or Enter) opens a bot. `e` edits its file, `c` makes a bot from it, `x` resets it to the built-in one.
+
+### A bot's chat
+
+A bot opens as a chat that hasn't started yet: the bot says who it is, suggests tasks, and shows how it works and the rules it keeps, taken from its own prompt. The task box is at the foot, as in any chat:
+
+```text
+ QA  QA engineer  Finds what's untested, writes the tests…                  ‹ All bots
+───────────────────────────────────────────────────────────────────────────────────────
+   QA  QA engineer
+      You find out whether the code really works, and you leave tests behind…
+
+      Try one of these
+        ▸ Test the changes on this branch
+        ▸ Write tests for …
+      How I work
+        1  Learn the behavior.   2  Map current coverage.   …
+      Rules I keep
+        · Never weaken an existing assertion to make it pass.   …
+  ╭─ Task for QA engineer ─────────────────────────────────────────────────────────╮
+  │ Test the retry logic in client.go▏                                             │
+  ╰────────────────────────────────────────────────────────────────────────────────╯
+   ^T ◆ Claude Code   ^E ◆ edit: may change files   ^B ☑ own branch          ▶ Start
+```
+
+A suggestion fills the box (a click, or ↑↓ and Tab); one ending in … waits for the rest. The chips under the box change the tool, the mode and the branch for this run only. Enter starts the bot as a thread. When the screen is short, the rules and then the method are left out, never the suggestions or the box.
+
+### Making your own
+
+The last card, **✚ Make your own** (or `n`), makes a bot in five steps, each a way back once it's done:
+
+1. **Start from**: a bot to build on, or a blank one.
+2. **Name it**: the name, a two-letter badge (it follows the name until typed over) and a one-line summary.
+3. **What it knows**: the parts of the base bot's prompt (its role, how it works, its rules), each ticked or not, and rules of your own, one line each.
+4. **How it runs**: tool, mode, own branch, model.
+5. **Review**: what it's told, whole, then **Make it**. It's written to `.lazycode/bots/<name>.md` as a whole bot, and its chat opens. A name that's taken asks before replacing that file.
 
 ### Team board
 

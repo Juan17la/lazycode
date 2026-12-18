@@ -328,3 +328,16 @@ func TestPathsInAStringCompleteToFiles(t *testing.T) {
 	u.key(tcell.KeyF12) // On the path: its file, no server needed.
 	u.wait("Button.tsx ×")
 }
+
+func TestEverySnippetExpands(t *testing.T) {
+	for lang, list := range snippets {
+		for _, s := range list {
+			if out, _ := expandSnippet(s.text); strings.Contains(out, "${") || strings.Contains(out, `\$`) {
+				t.Errorf("%s %s: %q", lang, s.label, out)
+			}
+		}
+	}
+	if out, _ := expandSnippet(snippets["php"][1].text); !strings.HasPrefix(out, "foreach ($items as $item)") {
+		t.Errorf("php foreach: %q", out)
+	}
+}

@@ -69,7 +69,7 @@ func (a *app) draw() {
 	}
 
 	a.aiSync()
-	if a.page != nil {
+	if a.page != nil && !a.pageDocked() {
 		a.page.draw(a, rect{0, pick(h > 4, 2, 1), w, max(0, h-pick(h > 4, 4, 2))})
 	} else if a.aiMode {
 		a.drawAIMode(st)
@@ -608,7 +608,7 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 		return st
 	}
 	// Which line and how far along it each row shows, so that the mouse can go the other way.
-	type place struct{ line, col, end int } // end is where the next row of the line starts, or -1.
+	type place struct{ line, col, end, indent int } // end is where the next row of the line starts, or -1. indent is where the row's text starts.
 	rows := make([]place, 0, r.h)
 	drawGutter := func(row, line int, first bool) {
 		if gutter == 0 {
@@ -631,7 +631,7 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 	for line := e.ScrollLine; len(rows) < r.h && line < e.File.LineCount(); line++ {
 		if !wrap {
 			row := len(rows)
-			rows = append(rows, place{line, e.ScrollCol, -1})
+			rows = append(rows, place{line, e.ScrollCol, -1, 0})
 			drawGutter(row, line, true)
 			for _, c := range e.Row(line, textWidth) {
 				a.screen.Put(r.x+gutter+c.X, r.y+row, c.Text, style(c))
@@ -640,6 +640,7 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 		}
 		top := len(rows)
 		breaks := e.WrapBreaks(line, textWidth)
+		indent := e.WrapIndent(line, textWidth)
 		for i, start := range breaks {
 			if len(rows) == r.h {
 				break
@@ -649,12 +650,12 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 			if i+1 < len(breaks) {
 				end = breaks[i+1]
 			}
-			rows = append(rows, place{line, start, end})
+			rows = append(rows, place{line, start, end, editor.WrapX(breaks, i, indent, start)})
 		}
 		for _, c := range e.Row(line, textWidth*r.h) {
 			i := editor.WrapRowOf(breaks, c.X)
 			if row := top + i; row < r.h {
-				a.screen.Put(r.x+gutter+c.X-breaks[i], r.y+row, c.Text, style(c))
+				a.screen.Put(r.x+gutter+editor.WrapX(breaks, i, indent, c.X), r.y+row, c.Text, style(c))
 			}
 		}
 	}
@@ -682,7 +683,7 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 			}
 			return last.line, last.col + textWidth - 1
 		}
-		col = rows[row].col + max(0, x-r.x-gutter)
+		col = rows[row].col + max(0, x-r.x-gutter-rows[row].indent)
 		if end := rows[row].end; end >= 0 { // Past a short row's end stays on that row.
 			col = min(col, end-1)
 		}

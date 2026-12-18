@@ -227,6 +227,10 @@ func (a *app) drawAIMode(st *dirState) {
 		a.fillBorder(rect{line, left.y, 1, left.h}, style)
 	}
 	a.drawSidebarFrame(left, style)
+	if a.pageDocked() { // Bots, beside the threads.
+		a.page.draw(a, right)
+		return
+	}
 
 	e := a.sessions.cur
 	maxX := right.x + right.w
@@ -272,8 +276,14 @@ func (a *app) drawAIMode(st *dirState) {
 	content := rect{right.x, right.y + 2, right.w, max(0, right.h-2)}
 	switch {
 	case e == nil:
-		a.put(content.x+1, content.y+1, maxX, either(len(a.sessions.history) > 0 || len(a.sessions.entries) > 0, "No thread open. Pick one from the list, or ✚ New thread starts one.", "No threads yet. ✚ New thread starts one."), a.th.muted)
-		a.put(content.x+1, content.y+2, maxX, a.keyFor("ai.mode")+" goes back to Code.", a.th.muted)
+		a.put(content.x+1, content.y+1, maxX, either(len(a.sessions.history) > 0 || len(a.sessions.entries) > 0, "No thread open. Pick one from the list, or start one:", "No threads yet. Start one:"), a.th.muted)
+		x := a.put(content.x+3, content.y+3, maxX, "✚ New thread", a.th.accent.Bold(true))
+		a.hits = append(a.hits, hit{area: rect{content.x + 3, content.y + 3, x - content.x - 3, 1}, click: func(int, int, tcell.ModMask) { a.openSessionPicker() }})
+		a.put(x+2, content.y+3, maxX, "a chat with your AI tool, as in its own window", a.th.muted)
+		x = a.put(content.x+3, content.y+4, maxX, "◇ New bot", a.th.icon["green"].Bold(true))
+		a.hits = append(a.hits, hit{area: rect{content.x + 3, content.y + 4, x - content.x - 3, 1}, click: func(int, int, tcell.ModMask) { a.openBotPicker() }})
+		a.put(x+5, content.y+4, maxX, "a teammate with one role, such as QA or Reviewer, on its own branch", a.th.muted)
+		a.put(content.x+1, content.y+6, maxX, a.keyFor("app.bots")+" chooses a bot. "+a.keyFor("ai.mode")+" goes back to Code.", a.th.muted)
 	case e.tab == nil || e.tab.term == nil:
 		a.put(content.x+1, content.y+1, maxX, e.Name+" is asleep, and Enter in the tree resumes it.", a.th.muted)
 	default:
@@ -305,7 +315,7 @@ type headerButton struct {
 func (a *app) threadButtons(open bool) []headerButton {
 	buttons := []headerButton{
 		{" ✚ New thread ", " ✚ ", a.th.accent, a.openSessionPicker},
-		{" ◇ Bots ", " ◇ ", a.th.icon["green"], a.toggleBots},
+		{" ◇ New bot ", " ◇ ", a.th.icon["green"], a.openBotPicker},
 		{" ▤ Usage ", " ▤ ", a.th.icon["purple"], a.toggleUsage},
 	}
 	if open {
@@ -387,16 +397,17 @@ func (a *app) drawSidebarFrame(r rect, style tcell.Style) {
 	list := rect{r.x + 1, r.y + 1, r.w - 2, r.h - 1}
 	if r.h >= 8 { // The actions, over the rows.
 		y := r.y + 2
-		buttons := []headerButton{{"✚ New", "", a.th.accent, a.openSessionPicker}}
-		if a.sessions.cur != nil {
-			buttons = append(buttons, headerButton{"× Close", "", a.th.muted, func() { a.doInAIMode("tab.close") }})
+		_, onBots := a.page.(dockedPage)
+		buttons := []headerButton{
+			{"✚ New thread", "✚ Thread", pick(onBots, a.th.muted, a.th.accent), func() { a.closePage(); a.openSessionPicker() }},
+			{"◇ New bot", "◇ Bot", pick(onBots, a.th.icon["green"].Reverse(true), a.th.icon["green"]), a.openBotPicker},
+			{"▤", "", a.th.icon["purple"], a.toggleUsage},
 		}
-		buttons = append(buttons, headerButton{"▤ Usage", "▤", a.th.icon["purple"], a.toggleUsage})
 		x := r.x + 2
 		for _, b := range buttons {
 			label := b.label
 			if w := runewidth.StringWidth(label); x+w > maxX-1 && b.short != "" {
-				label = b.short // Just the icon, where the name doesn't fit.
+				label = b.short // Shorter, where the name doesn't fit.
 			}
 			w := runewidth.StringWidth(label)
 			if x+w > maxX-1 {
@@ -404,7 +415,7 @@ func (a *app) drawSidebarFrame(r rect, style tcell.Style) {
 			}
 			a.put(x, y, x+w, label, b.style.Bold(true))
 			a.hits = append(a.hits, hit{area: rect{x - 1, y, w + 2, 1}, click: func(int, int, tcell.ModMask) { b.run() }})
-			x += w + 3
+			x += w + 2
 		}
 		list.y, list.h = y, list.h-(y-r.y-1)
 	}

@@ -263,7 +263,7 @@ func (e *Editor) moveRows(delta int, extend bool) {
 		row := WrapRowOf(breaks, col)
 		goal := c.goal
 		if goal < 0 {
-			goal = col - breaks[row]
+			goal = WrapX(breaks, row, e.WrapIndent(line, e.WrapWidth), col)
 		}
 		pos := -1
 		for range delta {
@@ -286,7 +286,7 @@ func (e *Editor) moveRows(delta int, extend bool) {
 			}
 		}
 		if pos < 0 {
-			col = breaks[row] + goal
+			col = breaks[row] + max(0, goal-WrapX(breaks, row, e.WrapIndent(line, e.WrapWidth), breaks[row]))
 			if row+1 < len(breaks) {
 				col = min(col, breaks[row+1]-1)
 			}
@@ -932,13 +932,7 @@ func (e *Editor) SelectAllOccurrences() int {
 	return len(cursors)
 }
 
-func (e *Editor) findAll(needle []byte) []int {
-	var found []int
-	for at := e.File.Index(needle, 0); at >= 0; at = e.File.Index(needle, at+len(needle)) {
-		found = append(found, at)
-	}
-	return found
-}
+func (e *Editor) findAll(needle []byte) []int { return e.File.IndexAll(needle, 0) }
 
 // Find and replace (Q-17): plain text in this file, matching case exactly.
 
@@ -990,12 +984,10 @@ func (e *Editor) FindFrom(query string, from int) bool {
 
 // CountMatches returns how many matches there are, stopping at limit.
 func (e *Editor) CountMatches(query string, limit int) int {
-	needle := []byte(query)
-	count := 0
-	for at := e.File.Index(needle, 0); at >= 0 && count < limit; at = e.File.Index(needle, at+len(needle)) {
-		count++
+	if limit < 1 {
+		return 0
 	}
-	return count
+	return len(e.File.IndexAll([]byte(query), limit))
 }
 
 // ReplaceNext replaces the selection if it's a match, then selects the next match.

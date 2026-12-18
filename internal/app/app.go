@@ -784,13 +784,23 @@ func (a *app) startTab(args []string) {
 // Switcher, the same for projects and directories.
 
 type switcher struct {
-	title  string
-	labels []string
-	filter string
-	sel    int
-	pick   func(index int)
-	moved  func(index int) // Optional: shows the highlighted choice while choosing.
-	cancel func()          // Optional: undoes moved.
+	title   string
+	labels  []string
+	filter  string
+	sel     int
+	pick    func(index int)
+	moved   func(index int) // Optional: shows the highlighted choice while choosing.
+	cancel  func()          // Optional: undoes moved.
+	loading bool            // The labels are still coming, so Enter waits for them.
+	queued  bool            // Enter was pressed while loading.
+}
+
+// choose picks the highlighted match and closes the switcher.
+func (a *app) choose(s *switcher) {
+	a.switcher = nil
+	if matches := s.matches(); s.sel < len(matches) {
+		s.pick(matches[s.sel])
+	}
 }
 
 func (s *switcher) matches() []int {
@@ -834,15 +844,19 @@ func (a *app) afterSwitch() {
 
 func (a *app) handleSwitcherKey(ev *tcell.EventKey) {
 	s := a.switcher
+	if s.queued && ev.Key() != tcell.KeyEsc {
+		return // Enter is waiting for the list: what it picks mustn't change under it.
+	}
 	matches := s.matches()
 	switch ev.Key() {
 	case tcell.KeyEsc:
 		a.cancelSwitcher()
 	case tcell.KeyEnter:
-		a.switcher = nil
-		if s.sel < len(matches) {
-			s.pick(matches[s.sel])
+		if s.loading {
+			s.queued = true
+			return
 		}
+		a.choose(s)
 	case tcell.KeyUp:
 		s.sel = max(0, s.sel-1)
 	case tcell.KeyDown:

@@ -37,15 +37,13 @@ func (a *app) botDirs() []string {
 // projectBotDir is where this folder's bots go, so a team can commit them.
 func (a *app) projectBotDir() string { return filepath.Join(a.dirPath(), ".lazycode", "bots") }
 
-// toggleBots opens the gallery, or closes it if it's open.
+// toggleBots opens the bots to choose from, in Orchestrator, or closes them if they're open.
 func (a *app) toggleBots() {
 	if _, ok := a.page.(*botsPage); ok {
 		a.closePage()
 		return
 	}
-	p := &botsPage{}
-	p.reload(a)
-	a.openPage(p)
+	a.openBotPicker()
 }
 
 // Starting a bot.
@@ -182,49 +180,6 @@ func (a *app) startBot(set *bots.Set, b bots.Bot, task string) {
 	})
 }
 
-// openBotStart is the window that starts a bot: the task, its starters, and the bot's settings for
-// this run only.
-func (a *app) openBotStart(set *bots.Set, b bots.Bot) {
-	task := ""
-	var names []string
-	for _, h := range a.tools() {
-		names = append(names, h.Name)
-	}
-	if b.Tool == "" && len(names) > 0 {
-		b.Tool = names[0]
-	}
-	submit := func() {
-		if strings.TrimSpace(task) == "" {
-			a.message = "Give the bot a task first."
-			return
-		}
-		a.closeModal(false)
-		a.startBot(set, b, task)
-	}
-	a.openModal(&modal{title: b.Badge + "  Start " + b.Name, width: 72, hint: "Enter start   Tab next   ←→ change   Esc cancel", submit: submit,
-		build: func() []modalRow {
-			rows := []modalRow{{label: b.Summary}, {label: "Task", input: &task}}
-			for _, s := range b.Starters {
-				rows = append(rows, modalRow{label: "▸ " + s, run: func() {
-					task = strings.TrimSuffix(strings.TrimSuffix(s, "…"), " ") + either(strings.HasSuffix(s, "…"), " ", "")
-				}})
-			}
-			rows = append(rows,
-				modalRow{label: "Settings for this run", header: true},
-				modalRow{label: "Tool", value: "‹ " + either(b.Tool == "", "none installed", b.Tool) + " ›", change: func(d int) {
-					if len(names) > 0 {
-						b.Tool = cycle(names, b.Tool, d)
-					}
-				}},
-				modalRow{label: "Model ", input: &b.Model},
-				modalRow{label: "Mode", value: "‹ " + b.Mode + " ›", change: func(d int) { b.Mode = cycle(bots.Modes, b.Mode, d) }},
-				modalRow{label: "Own branch", value: onOff(b.Worktree), change: func(int) { b.Worktree = !b.Worktree }},
-				modalRow{label: "▶ Start " + b.Name, action: true, run: submit},
-			)
-			return rows
-		}})
-}
-
 // Changing bots: each is a file the user edits in Code.
 
 // editBotFile writes text to path unless something's there, then opens it in Code.
@@ -268,19 +223,6 @@ func (a *app) duplicateBot(b *bots.Bot) {
 	a.editBotFile(filepath.Join(a.projectBotDir(), b.ID+".md"), text, "This file now replaces "+b.Name+" in this folder.")
 }
 
-// newBot asks for a name and writes a template for it.
-func (a *app) newBot() {
-	a.ask1Line("Name of the new bot:", "", func(name string) {
-		name = strings.TrimSpace(name)
-		id := strings.Join(strings.FieldsFunc(slug(name), func(r rune) bool { return r == '-' }), "-")
-		if id == "" || id == bots.TeamFile {
-			a.message = "A bot needs a name with letters or digits, other than team."
-			return
-		}
-		a.editBotFile(filepath.Join(a.projectBotDir(), id+".md"), bots.Template(name), "Fill in the role, then start it from Bots.")
-	})
-}
-
 // resetBot deletes the file that changed b, after asking.
 func (a *app) resetBot(p *botsPage, b *bots.Bot) {
 	if b.Path == "" {
@@ -320,10 +262,20 @@ func (p *botsPage) reload(a *app) {
 	p.sel = max(0, min(p.sel, len(p.set.Bots)-1))
 }
 
+func (p *botsPage) docked()       {}
 func (p *botsPage) label() string { return "BOTS" }
 
 func (p *botsPage) hints() string {
-	return "Enter start   e edit   d duplicate   n new   x reset   r reload   Esc close"
+	return "Enter or click open   n make your own   c make one from this   e edit its file   x reset   Esc close"
+}
+
+// open is a card's: the bot's chat, or making a bot for the last card.
+func (p *botsPage) open(a *app, i int) {
+	if i >= len(p.set.Bots) {
+		a.openBotBuilder(p, nil)
+		return
+	}
+	a.openBotChat(p.set, p.set.Bots[i], p)
 }
 
 func (p *botsPage) paste(*app, string) {}
@@ -339,7 +291,7 @@ func (p *botsPage) key(a *app, ev *tcell.EventKey) bool {
 	if ev.Modifiers()&(tcell.ModAlt|tcell.ModCtrl) != 0 {
 		return false
 	}
-	n, cols := len(p.set.Bots), max(1, p.cols)
+	n, cols := len(p.set.Bots)+1, max(1, p.cols) // The last card makes a bot.
 	b := p.cur()
 	switch keymap.Name(ev) {
 	case "left", "h":
@@ -355,9 +307,7 @@ func (p *botsPage) key(a *app, ev *tcell.EventKey) bool {
 	case "end":
 		p.sel = n - 1
 	case "enter", " ":
-		if b != nil {
-			a.openBotStart(&p.set, *b)
-		}
+		p.open(a, p.sel)
 	case "e":
 		if b != nil {
 			a.editBot(b)
@@ -367,7 +317,11 @@ func (p *botsPage) key(a *app, ev *tcell.EventKey) bool {
 			a.duplicateBot(b)
 		}
 	case "n":
-		a.newBot()
+		a.openBotBuilder(p, nil)
+	case "c": // Make one from this bot.
+		if b != nil {
+			a.openBotBuilder(p, b)
+		}
 	case "x":
 		if b != nil {
 			a.resetBot(p, b)
@@ -391,11 +345,12 @@ func (p *botsPage) draw(a *app, r rect) {
 	if r.w < 20 || r.h < 4 {
 		return
 	}
-	a.put(r.x+1, r.y, r.x+r.w, "Bots", a.th.accent.Bold(true))
-	a.put(r.x+7, r.y, r.x+r.w, "· "+filepath.Base(a.dirPath())+" · "+fmt.Sprintf("%d teammates", len(p.set.Bots)), a.th.muted)
-	y := r.y + 1
+	x := a.put(r.x+1, r.y, r.x+r.w, "Choose a bot", a.th.accent.Bold(true))
+	a.put(x+1, r.y, r.x+r.w, "· "+fmt.Sprintf("%d teammates", len(p.set.Bots))+" · each works on its own thread, with its own method", a.th.muted)
+	a.fillBorder(rect{r.x, r.y + 1, r.w, 1}, a.th.border)
+	y := r.y + 2
 	if len(p.set.Errs) > 0 {
-		msg := shown(p.set.Errs[0].Error())
+		msg := shown(strings.ReplaceAll(p.set.Errs[0].Error(), a.dirPath()+string(filepath.Separator), "")) // The file, from the project.
 		if len(p.set.Errs) > 1 {
 			msg += fmt.Sprintf(" (and %d more)", len(p.set.Errs)-1)
 		}
@@ -409,17 +364,21 @@ func (p *botsPage) draw(a *app, r rect) {
 	p.shown = max(1, (r.y+r.h-y)/cardH)
 	row := p.sel / p.cols
 	p.top = max(min(p.top, row), row-p.shown+1)
-	for i := range p.set.Bots {
+	a.hits = append(a.hits, hit{area: rect{r.x, y, r.w, r.y + r.h - y}, click: func(int, int, tcell.ModMask) {}, wheel: func(d int) {
+		p.sel = max(0, min(len(p.set.Bots), p.sel+d*p.cols))
+	}})
+	for i := range len(p.set.Bots) + 1 {
 		row, col := i/p.cols, i%p.cols
 		if row < p.top || row >= p.top+p.shown {
 			continue
 		}
 		box := rect{r.x + 1 + col*(w+1), y + (row-p.top)*cardH, w, cardH - 1}
+		if i == len(p.set.Bots) {
+			p.drawMakeCard(a, box)
+			continue
+		}
 		p.drawCard(a, i, box)
 	}
-	a.hits = append(a.hits, hit{area: rect{r.x, y, r.w, r.y + r.h - y}, click: func(int, int, tcell.ModMask) {}, wheel: func(d int) {
-		p.sel = max(0, min(len(p.set.Bots)-1, p.sel+d*p.cols))
-	}})
 }
 
 func (p *botsPage) drawCard(a *app, i int, box rect) {
@@ -443,10 +402,27 @@ func (p *botsPage) drawCard(a *app, i int, box rect) {
 	tool := either(b.Tool == "", p.defTool, b.Tool) + " · " + either(b.Worktree, "own branch", "this branch")
 	a.put(box.x+2, box.y+4, box.x+box.w-2, tool, a.th.muted)
 	a.hits = append(a.hits, hit{area: box, click: func(int, int, tcell.ModMask) {
-		if p.sel == i && a.mouse.clicks >= 2 {
-			a.openBotStart(&p.set, *b)
-		}
 		p.sel = i
+		p.open(a, i)
+	}})
+}
+
+// drawMakeCard is the last card, which makes a bot of your own.
+func (p *botsPage) drawMakeCard(a *app, box rect) {
+	i := len(p.set.Bots)
+	on := p.sel == i
+	a.drawBox(box, pick(on, a.th.borderFocus, a.th.muted))
+	a.put(box.x+2, box.y, box.x+box.w-1, " ✚ Make your own ", pick(on, a.th.accent.Bold(true), a.th.accent))
+	for j, line := range wrapText("Start from one of these, keep the parts you want, and add your own rules.", max(1, box.w-4)) {
+		if j == 3 {
+			break
+		}
+		a.put(box.x+2, box.y+1+j, box.x+box.w-2, line, a.th.muted)
+	}
+	a.put(box.x+2, box.y+4, box.x+box.w-2, "In steps, no file to edit", a.th.muted)
+	a.hits = append(a.hits, hit{area: box, click: func(int, int, tcell.ModMask) {
+		p.sel = i
+		p.open(a, i)
 	}})
 }
 
