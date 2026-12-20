@@ -38,3 +38,6 @@ func syncDir(dir string) {
 		d.Close()
 	}
 }
+
+// replaceFile renames from over to.
+func replaceFile(from, to string) error { return os.Rename(from, to) }
