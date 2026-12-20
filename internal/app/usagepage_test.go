@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,12 +186,23 @@ func TestUsagePageExports(t *testing.T) {
 	}
 }
 
-// lineCSV is the export's path, as the message says it.
+// lineCSV is the export's path. The message is cut at the screen's edge when the path is long, as
+// Windows temp folders are, so the file is looked for under what shows.
 func (u *ui) lineCSV(t *testing.T) string {
 	t.Helper()
-	l := u.lineWith("Wrote ")
-	_, path, _ := strings.Cut(l, "Wrote ")
-	return strings.TrimSpace(path)
+	_, shown, _ := strings.Cut(u.lineWith("Wrote "), "Wrote ")
+	found := ""
+	filepath.WalkDir(filepath.Dir(strings.TrimSpace(shown)), func(p string, d fs.DirEntry, err error) error { //nolint:errcheck // Not found fails below.
+		if err == nil && d.Name() == "usage-export.csv" {
+			found = p
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if found == "" {
+		t.Fatalf("no usage-export.csv under %q", shown)
+	}
+	return found
 }
 
 func TestUsageShadesTellToolsApart(t *testing.T) {

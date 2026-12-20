@@ -33,8 +33,9 @@ func (a *app) loadHistory(again bool) {
 	for _, p := range a.projects {
 		dirs = append(dirs, p.Dirs...)
 	}
+	read := readHistory // Read here, not in the goroutine: tests swap it.
 	go func() {
-		past := readHistory(dirs)
+		past := read(dirs)
 		a.post(func() {
 			s.history, s.histReading, s.histRead = past, false, true
 			a.requestRedraw()
