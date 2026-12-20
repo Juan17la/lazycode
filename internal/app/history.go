@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -33,8 +32,9 @@ func (a *app) loadHistory(again bool) {
 	for _, p := range a.projects {
 		dirs = append(dirs, p.Dirs...)
 	}
+	read := readHistory // Read here, not in the goroutine: tests swap it.
 	go func() {
-		past := readHistory(dirs)
+		past := read(dirs)
 		a.post(func() {
 			s.history, s.histReading, s.histRead = past, false, true
 			a.requestRedraw()
@@ -273,11 +273,6 @@ func (a *app) drawPast(content rect) {
 	a.fillLine(rect{content.x, content.y + content.h - 2, content.w, 1}, a.th.border)
 	x := a.put(content.x+1, content.y+content.h-1, maxX, " ◷ Read only ", a.pill("muted"))
 	a.put(x+1, content.y+content.h-1, maxX, "Enter in the sidebar resumes it · f forks it · p pins it · Del archives it", a.th.muted)
-}
-
-// pastTitle is the main area's title for a past session.
-func pastTitle(p *session.Past) string {
-	return "◷ " + p.Title + "  · " + p.Harness + " · " + filepath.Base(p.Dir) + " · " + p.Updated.Format("2006-01-02")
 }
 
 // when is a time, short enough for a sidebar row: the time today, the day this week, else the date.

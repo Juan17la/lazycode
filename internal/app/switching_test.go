@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/Juan17la/lazycode/internal/project"
@@ -100,8 +101,8 @@ func TestArrowsStopOnTerminalAndGoOnToGit(t *testing.T) {
 	u := start(t, map[string]string{"a.txt": "one\n"})
 	u.wait("a.txt")
 	u.alt('m')
-	u.wait("Orchestrator") // The mode comes first, with its key.
-	u.wait("Alt+A")
+	u.wait("Orchestrator")                   // The mode comes first, with its key.
+	u.wait(prettyKey("alt+a", runtime.GOOS)) // Ctrl+K A on macOS.
 	u.key(tcell.KeyRight)
 	u.wait("Save All")
 	for range 5 { // Project, Edit, View, Go, Terminal.

@@ -373,7 +373,7 @@ func TestACrashingServerIsRestartedUpToALimit(t *testing.T) {
 	u, log := lspUI(t, fakeLSPConfig{CrashOn: "definition"}, nil)
 	u.open("main.go")
 	for i := range maxServerCrashes {
-		u.post(tcell.NewEventKey(tcell.KeyF12, 0, 0))
+		u.f12OnceStarted()
 		u.wait("gopls stopped")
 		if got := strings.Count(readLog(log), "start pid"); got != i+1 {
 			t.Fatalf("after %d crashes the server has started %d times", i+1, got)
@@ -525,4 +525,18 @@ func TestRealGoplsCompletionAddsTheImport(t *testing.T) {
 	u.press("x") // The parameter is a placeholder, selected: typing replaces it.
 	u.mod(tcell.KeyCtrlS, tcell.ModCtrl)
 	u.waitFile("main.go", "package main\n\nimport \"strings\"\n\nfunc main() {\n\tstrings.ToUpper(x)\n}\n")
+}
+
+// f12OnceStarted presses F12 again while the server says it's still starting, as a user would. Slow
+// machines are still restarting it after a crash when the next F12 comes.
+func (u *ui) f12OnceStarted() {
+	u.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		u.post(tcell.NewEventKey(tcell.KeyF12, 0, 0))
+		time.Sleep(200 * time.Millisecond)
+		if !strings.Contains(u.text(), "is still starting") || time.Now().After(deadline) {
+			return
+		}
+	}
 }

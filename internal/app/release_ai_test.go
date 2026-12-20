@@ -101,9 +101,10 @@ func TestSeveralThreadsKeepTheirOwnScreens(t *testing.T) {
 	u := withForkingTool(t, nil)
 	u.screen.SetSize(120, 40)
 	u.startFake()
+	u.until(func() bool { return u.threadArgs() != "" })
 	first := u.threadArgs()
 	u.startFake()
-	u.until(func() bool { return u.threadArgs() != first })
+	u.until(func() bool { return u.threadArgs() != "" && u.threadArgs() != first })
 	second := u.threadArgs()
 	u.wait("Threads 2")
 	u.key(tcell.KeyCtrlBackslash) // To the list, on the second.
@@ -196,5 +197,10 @@ func (u *ui) clickInList(text string) {
 // line is the sidebar, which changes as rows are selected.
 func (u *ui) threadArgs() string {
 	_, args, _ := strings.Cut(u.lineWith("tool args: --session-id"), "tool args:")
-	return strings.TrimSpace(args)
+	args = strings.TrimSpace(args)
+	// The tool's output can arrive in pieces, so a session ID shorter than a UUID isn't all there yet.
+	if f := strings.Fields(args); len(f) == 0 || len(f[len(f)-1]) != 36 {
+		return ""
+	}
+	return args
 }

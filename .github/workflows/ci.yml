@@ -108,7 +108,7 @@ jobs:
         shell: bash
         run: |
           npm install -g pyright typescript-language-server typescript@6 intelephense bash-language-server yaml-language-server vscode-langservers-extracted
-          go install golang.org/x/tools/gopls@latest
+          go install golang.org/x/tools/gopls@v0.23.0 # v0.24 needs Go 1.27
           pipx install clangd
           python3 -c "import os; print(os.path.expanduser('~/.local/bin'))" >> "$GITHUB_PATH" || python -c "import os; print(os.path.expanduser('~/.local/bin'))" >> "$GITHUB_PATH"
       - name: Servers seen passing

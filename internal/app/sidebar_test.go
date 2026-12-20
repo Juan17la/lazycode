@@ -3,7 +3,6 @@ package app
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Juan17la/lazycode/internal/project"
 	"github.com/Juan17la/lazycode/internal/session"
@@ -32,13 +31,6 @@ func sidebarApp(t *testing.T) *app {
 	return a
 }
 
-func (a *app) addThread(name string) *sessionEntry {
-	e := &sessionEntry{}
-	e.ID, e.Name, e.Harness, e.Dir, e.Created = name, name, "Claude Code", a.dirPath(), time.Now()
-	a.sessions.entries = append(a.sessions.entries, e)
-	return e
-}
-
 func (a *app) screenText() string {
 	a.draw()
 	cells, w, h := a.screen.(tcell.SimulationScreen).GetContents()
@@ -58,24 +50,6 @@ func labels(rows []aiRow) []string {
 		out = append(out, r.label)
 	}
 	return out
-}
-
-func hasLabel(rows []aiRow, label string) bool {
-	for _, r := range rows {
-		if r.label == label {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *sessionList) has(e *sessionEntry) bool {
-	for _, o := range s.entries {
-		if o == e {
-			return true
-		}
-	}
-	return false
 }
 
 func TestOldPipelineAgentsLeaveTheList(t *testing.T) {

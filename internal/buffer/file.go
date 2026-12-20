@@ -263,7 +263,7 @@ func (f *File) write(beforeRename func() error) (err error) {
 	if err = beforeRename(); err != nil {
 		return err
 	}
-	if err = os.Rename(temp.Name(), target); err != nil {
+	if err = replaceFile(temp.Name(), target); err != nil {
 		return err
 	}
 	syncDir(filepath.Dir(target))

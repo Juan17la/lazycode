@@ -1,9 +1,11 @@
 package buffer
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -30,3 +32,17 @@ func keepOwner(*os.File, fs.FileInfo) {}
 
 // syncDir does nothing: Windows has no way to flush a folder.
 func syncDir(string) {}
+
+// replaceFile renames from over to. Windows refuses while another program has to open, as
+// virus scanners and indexers do for a moment after a write, so it tries again for a second.
+func replaceFile(from, to string) error {
+	var err error
+	for range 20 {
+		err = os.Rename(from, to)
+		if !errors.Is(err, syscall.ERROR_ACCESS_DENIED) && !errors.Is(err, syscall.Errno(32)) { // 32 is ERROR_SHARING_VIOLATION.
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return err
+}

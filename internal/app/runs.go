@@ -304,9 +304,9 @@ func (a *app) stopRun(s *service) {
 		return
 	}
 	s.stopping = true
-	t := s.it.term
+	t, grace := s.it.term, graceFor(s.Command) // Read here: the command can be edited while it stops.
 	a.runs.jobs.Go(func() {
-		t.Stop(graceFor(s.Command))
+		t.Stop(grace)
 		a.post(func() {
 			s.stopping = false
 			if s.again {
@@ -337,7 +337,8 @@ func (a *app) stopRuns() {
 	names := p.names(nil)
 	for _, s := range p.all() {
 		if s.it != nil {
-			p.jobs.Go(func() { s.it.term.Stop(graceFor(s.Command)) })
+			t, grace := s.it.term, graceFor(s.Command)
+			p.jobs.Go(func() { t.Stop(grace) })
 		}
 	}
 	if names != "" { // It can take some seconds, and nothing else would say why.
