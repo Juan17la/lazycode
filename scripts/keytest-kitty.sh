@@ -23,11 +23,12 @@ run() {
 	done
 	xdotool windowfocus "$window" || true
 	sleep 2
-	# The same keys as checks() in cmd/keytest/main.go.
+	# The same keys as checks() in cmd/keytest/main.go. F1, F2, F3, F10 and F12 go by keycode
+	# (67 68 69 76 96): with xkb-data 2.46, xdotool picks a level of the F-key that needs Alt.
 	for key in ctrl+backslash ctrl+space ctrl+a ctrl+b ctrl+c ctrl+d ctrl+f ctrl+n ctrl+q ctrl+r ctrl+o ctrl+p ctrl+s \
-		ctrl+v ctrl+w ctrl+x ctrl+y ctrl+z F1 F2 F3 F10 F12 Escape \
+		ctrl+v ctrl+w ctrl+x ctrl+y ctrl+z 67 68 69 76 96 Escape \
 		alt+d alt+p alt+r alt+f alt+g alt+a alt+e alt+t alt+m alt+x alt+z alt+v alt+s alt+k alt+w alt+comma alt+period \
-		alt+shift+p alt+shift+f alt+shift+t alt+shift+a alt+shift+s alt+shift+b ctrl+F2; do
+		alt+shift+p alt+shift+f alt+shift+t alt+shift+a alt+shift+s alt+shift+b ctrl+68; do
 		xdotool key "$key"
 		sleep 0.2
 	done
