@@ -4,6 +4,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
 ### Added
 
 - ▶ Run (and Alt+R) opens the Run window over whatever is open: the folder's commands, each with the folder it runs in, whether it's running, and the last lines the chosen one printed. Add command takes the command and its folder (such as `npm run dev` in `web/` and `docker compose up db`), Run all starts the ticked ones together, Enter or a click starts or stops one, `e` edits one, and Logs opens the full page. `:play` still starts the remembered ones at once.
@@ -18,6 +20,25 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Ctrl+click on a name goes to its definition, like F12, even in another file: a React component used in a tag opens the file that defines it.
 - Rust, through `rust-analyzer` (`rustup component add rust-analyzer`), for definition, rename, format and suggestions.
 - Language support in the plugin store (`:store`): install Go, Python, TypeScript/JS and Rust support all at once, or one at a time. It shows even offline, and asks before it runs anything. Each picks the first way this machine has, on Windows, Linux or macOS: the language's own tool (`go`, `npm`, `rustup`), then `pipx` or `pip` for Python, then Homebrew.
+- Orchestrator's header has buttons to start a new thread, see usage, and close what's open. Narrow windows show them as icons. The ◆ menu has New Thread and Close Thread too, and Alt+Q closes a thread as it closes a tab in Code.
+- **Orchestrator** (Alt+A, or ◆ at the left of the menu bar): the whole window switches between Code, the editor with no AI in it, and Orchestrator, for AI threads. Each mode keeps where you were.
+- **History**: the past sessions of Claude Code, Codex and OpenCode, from every project. Read one, resume it, fork it (F), pin it (P), rename it (F2), archive it (Delete) or search everything (/). The tools' own files are never written. It's grouped by Today, Yesterday, This week, This month and Earlier, the last two folded, and shows each session's folder when the sidebar is wide enough.
+- **Parallel agents**: threads in their own worktree and branch (W), commit, merge back and open a pull request from the ◆ menu, and a terminal per thread in a drawer (Alt+T).
+- **Start window**: LazyCode's app icon (search for it in your system's apps) opens the default terminal on a window that waits for you to choose a folder: one of your projects', or any other with Open a folder…. `lazycode --pick` does the same from a terminal. The development install script now creates the icon too.
+- **Run** (Alt+R, the ▶ Run button on the menu bar, or `:play`): LazyCode reads a folder's files and suggests what runs its development environment: the package.json scripts (npm, pnpm, yarn, bun or Deno), Make, just and Task targets, Procfile.dev or Procfile, a Docker Compose file, Rails's `bin/dev`, Django, Flask and uvicorn, and Go, Rust and Python programs. A monorepo's apps, packages and services are looked at too. Nothing found in the files runs until you confirm it once ("This folder's command would run…", Run or Cancel), and then it's remembered in `directories.toml`. Each service runs in a terminal of its own, outside the panes: closing the page leaves it running, and quitting stops it. The page lists every service with its state, its URL once it prints a local address (`o` copies it and opens the browser), and its log. The first row is every service's output merged by time, `g` shows up to four screens as a grid, `c` clears a log, and `/` filters it. `s` starts, `x` stops, `r` restarts, `X` stops what runs in the project, and Enter on a running service types into it. The Terminal menu has Run This Folder, Restart What's Running and Stop What's Running.
+- **`:play` commands**: `:play` opens Run and starts what's ticked, `:play COMMAND` sets and remembers a command and runs it, `:play NAME` starts one service, `:play stop` and `:play restart` act on what's running in the project (or on `NAME`), and `:play all` starts everything ticked in the project's folders.
+- **Usage page** (Alt+U, `:usage`, Usage… in the ◆ menu, or ▤ Usage in Orchestrator's header): what the AI tools were used for, by provider, model, folder, day, hour and tool. Claude Code's and Codex's own records and OpenCode's sessions are read, and LazyCode's own count covers the others. The ranges are today, 7 days, 30 days and all time (1 to 4, or ←→), `m` ranks by turns, tokens or cost, `r` reads again, and `e` writes `usage-export.csv` next to the usage log. The numbers show at once from what was read last time. Only counts, models, folders and tool names are read.
+
+### Changed
+
+- **Catppuccin Mocha is the default theme**, and first in the list. A config that names a theme keeps it. On the welcome screen, Dark picks Catppuccin Mocha.
+- AI tabs and the AI view moved from Code to Orchestrator. Alt+A switches modes instead of AI mode.
+- A rule sets the menu bar and the status line apart from the panels, and border lines now join where they meet (┬ ├ ┼ ┴).
+- The menu bar shows the mode as a coloured label, spaces its menus out on wide windows, and keeps the project, folder and branch together on the right. Heavy rules frame both bars.
+- Orchestrator's sidebar counts the threads, shows when each started and when each past session was last used, colours its sections, and keeps the folder and today's date at its foot. A thread's title line shows its folder and when it started.
+- Terminal and Help open plain menus like the others. The terminals running here are under Terminal › Running Here…, and the tips under Help › Tips….
+- Picking a folder (Open Folder, Add Folder to Project) is a tree you open and close in place with → and ←, with its buttons in a row above it: Open or Add (S), Parent (U), Path… (P), Hidden (H) and Cancel (Esc).
+- Past sessions in History read as turns: your messages sit on their own shade with ❯, answers start with ●, and tool calls stay together with their ✓ on the right.
 
 ### Fixed
 
@@ -35,30 +56,6 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Orchestrator comes back to what was shown when you left it: a thread or a past session, with the focus it had. It used to go to the thread used last.
 - OpenCode answered "Free usage limit reached" in threads. LazyCode had made up the session IDs, which the free tier refuses. OpenCode now makes its own session, and LazyCode learns its ID and resumes it. A thread saved before this starts afresh.
 - Deleting or renaming a file that's open in a tab now works: the tab closes first (a renamed file reopens under its new name), and unsaved changes are asked about. Before, it only said to close the tabs, and clicking a file opens it, so it nearly always refused.
-
-### Added
-
-- Orchestrator's header has buttons to start a new thread, see usage, and close what's open. Narrow windows show them as icons. The ◆ menu has New Thread and Close Thread too, and Alt+Q closes a thread as it closes a tab in Code.
-- **Orchestrator** (Alt+A, or ◆ at the left of the menu bar): the whole window switches between Code, the editor with no AI in it, and Orchestrator, for AI threads. Each mode keeps where you were.
-- **History**: the past sessions of Claude Code, Codex and OpenCode, from every project. Read one, resume it, fork it (F), pin it (P), rename it (F2), archive it (Delete) or search everything (/). The tools' own files are never written. It's grouped by Today, Yesterday, This week, This month and Earlier, the last two folded, and shows each session's folder when the sidebar is wide enough.
-- **Parallel agents**: threads in their own worktree and branch (W), commit, merge back and open a pull request from the ◆ menu, and a terminal per thread in a drawer (Alt+T).
-
-- **Start window**: LazyCode's app icon (search for it in your system's apps) opens the default terminal on a window that waits for you to choose a folder: one of your projects', or any other with Open a folder…. `lazycode --pick` does the same from a terminal. The development install script now creates the icon too.
-
-- **Run** (Alt+R, the ▶ Run button on the menu bar, or `:play`): LazyCode reads a folder's files and suggests what runs its development environment: the package.json scripts (npm, pnpm, yarn, bun or Deno), Make, just and Task targets, Procfile.dev or Procfile, a Docker Compose file, Rails's `bin/dev`, Django, Flask and uvicorn, and Go, Rust and Python programs. A monorepo's apps, packages and services are looked at too. Nothing found in the files runs until you confirm it once ("This folder's command would run…", Run or Cancel), and then it's remembered in `directories.toml`. Each service runs in a terminal of its own, outside the panes: closing the page leaves it running, and quitting stops it. The page lists every service with its state, its URL once it prints a local address (`o` copies it and opens the browser), and its log. The first row is every service's output merged by time, `g` shows up to four screens as a grid, `c` clears a log, and `/` filters it. `s` starts, `x` stops, `r` restarts, `X` stops what runs in the project, and Enter on a running service types into it. The Terminal menu has Run This Folder, Restart What's Running and Stop What's Running.
-- **`:play` commands**: `:play` opens Run and starts what's ticked, `:play COMMAND` sets and remembers a command and runs it, `:play NAME` starts one service, `:play stop` and `:play restart` act on what's running in the project (or on `NAME`), and `:play all` starts everything ticked in the project's folders.
-- **Usage page** (Alt+U, `:usage`, Usage… in the ◆ menu, or ▤ Usage in Orchestrator's header): what the AI tools were used for, by provider, model, folder, day, hour and tool. Claude Code's and Codex's own records and OpenCode's sessions are read, and LazyCode's own count covers the others. The ranges are today, 7 days, 30 days and all time (1 to 4, or ←→), `m` ranks by turns, tokens or cost, `r` reads again, and `e` writes `usage-export.csv` next to the usage log. The numbers show at once from what was read last time. Only counts, models, folders and tool names are read.
-
-### Changed
-
-- **Catppuccin Mocha is the default theme**, and first in the list. A config that names a theme keeps it. On the welcome screen, Dark picks Catppuccin Mocha.
-- AI tabs and the AI view moved from Code to Orchestrator. Alt+A switches modes instead of AI mode.
-- A rule sets the menu bar and the status line apart from the panels, and border lines now join where they meet (┬ ├ ┼ ┴).
-- The menu bar shows the mode as a coloured label, spaces its menus out on wide windows, and keeps the project, folder and branch together on the right. Heavy rules frame both bars.
-- Orchestrator's sidebar counts the threads, shows when each started and when each past session was last used, colours its sections, and keeps the folder and today's date at its foot. A thread's title line shows its folder and when it started.
-- Terminal and Help open plain menus like the others. The terminals running here are under Terminal › Running Here…, and the tips under Help › Tips….
-- Picking a folder (Open Folder, Add Folder to Project) is a tree you open and close in place with → and ←, with its buttons in a row above it: Open or Add (S), Parent (U), Path… (P), Hidden (H) and Cancel (Esc).
-- Past sessions in History read as turns: your messages sit on their own shade with ❯, answers start with ●, and tool calls stay together with their ✓ on the right.
 
 ## [0.1.0] - 2026-11-13
 
@@ -143,5 +140,6 @@ These are known gaps, and the next things to work on:
 - Lua plugins from the config folder, added only after you accept what each one says it does, with `:plugin` to list, turn on and turn off. See `docs/guide/plugins.md`.
 - A plugin store: `:store` browses reviewed plugins, verifies what it downloads against a pinned commit and checksum, and asks before adding it. Language packs add a language server, colours from text rules, or both.
 
-[Unreleased]: https://github.com/Juan17la/lazycode/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Juan17la/lazycode/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Juan17la/lazycode/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Juan17la/lazycode/releases/tag/v0.1.0
