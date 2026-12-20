@@ -139,10 +139,12 @@ func (e *Editor) ScrollBy(lines int) {
 func (e *Editor) WrapBreaks(line, width int) []int {
 	start, end, _ := e.lineSpan(line)
 	breaks := []int{0}
-	rowStart, afterSpace := 0, 0
+	rowStart, afterSpace, rowWidth := 0, 0, width
 	limit := min(end, start+width*max(1, e.height)*maxBytesPerColumn)
+	indent := e.WrapIndent(line, width)
 	walk(e.File.Slice(start, limit), 0, e.TabSize, func(g glyph) bool {
-		if g.col+g.width-rowStart > width && g.col > rowStart {
+		if g.col+g.width-rowStart > rowWidth && g.col > rowStart {
+			rowWidth = width - indent // The rows after the first start at the line's indent.
 			rowStart = g.col
 			if afterSpace > breaks[len(breaks)-1] {
 				rowStart = afterSpace
@@ -155,6 +157,32 @@ func (e *Editor) WrapBreaks(line, width int) []int {
 		return true
 	})
 	return breaks
+}
+
+// WrapIndent is how far in the rows after a wrapped line's first start: as far as its own text does, so
+// that it reads as one block. A line indented past half the width wraps to the left edge instead.
+func (e *Editor) WrapIndent(line, width int) int {
+	start, end, _ := e.lineSpan(line)
+	indent := 0
+	walk(e.File.Slice(start, min(end, start+width)), 0, e.TabSize, func(g glyph) bool {
+		if g.text != " " { // A tab is walked as spaces.
+			return false
+		}
+		indent = g.col + g.width
+		return true
+	})
+	if indent*2 > width {
+		return 0
+	}
+	return indent
+}
+
+// WrapX is where on its row a column of a wrapped line is drawn.
+func WrapX(breaks []int, row, indent, col int) int {
+	if row == 0 {
+		indent = 0
+	}
+	return col - breaks[row] + indent
 }
 
 // WrapRowOf returns which row of a wrapped line holds a column.
@@ -201,7 +229,7 @@ func (e *Editor) ScreenCursorWrapped(width int) (x, y int, ok bool) {
 	}
 	breaks := e.WrapBreaks(line, width)
 	row := WrapRowOf(breaks, col)
-	return col - breaks[row], y + row, true
+	return WrapX(breaks, row, e.WrapIndent(line, width), col), y + row, true
 }
 
 // SelectWord selects the word at a place, as a double click does. Outside any word it's just a click.

@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+<title>Shop</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <img src="logo.png">
+  <div class="btn" onclick="location.href='/cart'">Cart</div>
+</div>
+<form action="/search">
+  <input name="q" placeholder="Search">
+  <div class="btn" onclick="this.closest('form').submit()">Go</div>
+</form>
+<h3>Today's picks</h3>
+<div class="grid">
+  <div class="card"><img src="tea.jpg"><b>Green tea</b><span class="price">$4.50</span></div>
+  <div class="card"><img src="mug.jpg"><b>Mug</b><span class="price">$12.00</span></div>
+</div>
+</body>
+</html>

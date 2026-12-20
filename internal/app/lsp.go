@@ -25,13 +25,17 @@ type lspClient struct {
 	key string
 }
 
-// language servers (E2). They start when the user first asks for definition, rename or format, and
-// not before.
+// language servers (E2). They start when the user first asks for definition, rename or format, or
+// types a word the server could complete, and not before.
 type language struct {
 	clients  map[string]*lspClient // By server and root.
 	starting map[string]bool
 	crashes  map[string]int
 	wg       sync.WaitGroup // Starts and shutdowns in flight.
+
+	problems    map[string]*fileProblems // By path.
+	synced      map[*buffer.File]buffer.Snapshot
+	syncWaiting bool
 }
 
 // withServer runs use with the server for a file, starting it first if need be. Every way it can't
@@ -58,7 +62,12 @@ func (a *app) withServer(path string, use func(lc *lspClient, languageID string)
 		return
 	}
 	if _, err := exec.LookPath(srv.Command); err != nil {
-		a.message = srv.Name + " isn't installed. Install: " + srv.Install
+		a.message = srv.Name + " isn't installed. Get it from the plugin store (:store)."
+		if command, needs := srv.InstallCommand(); command != "" {
+			a.message = srv.Name + " isn't installed. Install: " + command + ", or from the plugin store (:store)."
+		} else if needs != "" {
+			a.message = srv.Name + " isn't installed, and installing it needs " + needs + "."
+		}
 		return
 	}
 	a.startServer(key, srv, root, func(lc *lspClient) { use(lc, languageID) })
@@ -75,6 +84,9 @@ func (a *app) startServer(key string, srv lsp.Server, root string, then func(*ls
 	go func() {
 		defer l.wg.Done()
 		c, err := lsp.Start(srv, root, a.done) // The app stopping ends the start.
+		if c != nil {
+			c.OnDiagnostics(func(path string, ds []lsp.Diagnostic) { a.post(func() { a.gotDiagnostics(key, path, ds) }) })
+		}
 		a.postOr(func() {
 			delete(l.starting, key)
 			if err != nil {
@@ -86,11 +98,14 @@ func (a *app) startServer(key string, srv lsp.Server, root string, then func(*ls
 			}
 			lc := &lspClient{c, key}
 			l.clients[key] = lc
+			l.synced = nil // Its open files go to it, to be checked.
 			go func() {
 				<-c.Dead()
 				a.post(func() { a.serverDied(lc) })
 			}()
-			a.message = ""
+			if a.message == "Starting "+srv.Name+"..." { // Something said since, such as by typing on, stays.
+				a.message = ""
+			}
 			then(lc)
 		}, func() {
 			if c != nil {
@@ -116,6 +131,7 @@ func (a *app) serverDied(lc *lspClient) {
 		return // We stopped it.
 	}
 	delete(l.clients, lc.key)
+	a.forgetProblems(lc.key)
 	l.crashes[lc.key]++
 	why := "stopped"
 	if err := lc.Err(); err != nil {
@@ -135,6 +151,7 @@ func (a *app) stopServers(dirs []string) {
 		for _, dir := range dirs {
 			if inDir(dir, lc.Root) {
 				delete(l.clients, key)
+				a.forgetProblems(key)
 				l.wg.Add(1)
 				go func() { defer l.wg.Done(); lc.Shutdown() }()
 				break
@@ -243,6 +260,10 @@ func (a *app) serverCall(lc *lspClient, languageID string, r request, work func(
 func (a *app) definition() {
 	it := a.currentFile()
 	if it == nil {
+		return
+	}
+	if path := importTarget(it.ed); path != "" { // A path in a string, such as an import's: its file.
+		a.goToLocation(lsp.Location{Path: path})
 		return
 	}
 	a.withServer(it.ed.File.Path, func(lc *lspClient, languageID string) {

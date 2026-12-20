@@ -76,8 +76,9 @@ tab_size = 4
 word_wrap = false   # Long lines continue on the next row. Alt+Z or :wrap.
 
 [ui]
-theme = "dark"      # Or use :theme. dark, light, gruvbox-dark, gruvbox-light, dracula, one-dark,
-                    # nord, tokyo-night, catppuccin-mocha, solarized-dark, solarized-light, monokai
+theme = "catppuccin-mocha"  # Or use :theme. catppuccin-mocha, dark, light, gruvbox-dark,
+                            # gruvbox-light, dracula, one-dark, nord, tokyo-night,
+                            # solarized-dark, solarized-light, monokai
 icons = "basic"     # basic works in any font. nerd needs a Nerd Font: nerdfonts.com
 sidebar = "left"    # left or right
 text_style = "rich" # rich uses bold and italics. plain doesn't, for fonts that draw them badly.
@@ -98,7 +99,8 @@ check = true   # Look on GitHub for a new version, at most once a day.
 
 # Add an AI tool, or change a default one by using its name. The resume fields are
 # optional. Without them, selecting a stopped session starts a new one. {id} is a session
-# ID, and {id_hex} is the same without dashes.
+# ID, and {id_hex} is the same without dashes. A tool that makes its own IDs (OpenCode) has
+# resume_args = [..., "{tool_id}"]: LazyCode learns the ID after it starts.
 #
 # [[harness]]
 # name = "Claude Code"
@@ -108,10 +110,10 @@ check = true   # Look on GitHub for a new version, at most once a day.
 `
 
 // DefaultTheme is used until the user chooses.
-const DefaultTheme = "dark"
+const DefaultTheme = "catppuccin-mocha"
 
 // Themes lists the built-in themes, in the order :theme shows them.
-var Themes = []string{"dark", "light", "gruvbox-dark", "gruvbox-light", "dracula", "one-dark", "nord", "tokyo-night", "catppuccin-mocha", "solarized-dark", "solarized-light", "monokai"}
+var Themes = []string{"catppuccin-mocha", "dark", "light", "gruvbox-dark", "gruvbox-light", "dracula", "one-dark", "nord", "tokyo-night", "solarized-dark", "solarized-light", "monokai"}
 
 // ColorKeys are what [ui.colors] can change.
 var ColorKeys = []string{"bg", "panel", "bar", "selection", "fg", "muted", "comment", "accent", "red", "green", "yellow", "blue", "purple", "cyan", "orange"}
@@ -174,7 +176,7 @@ func SetValue(path, table, key, value string) error {
 // FirstConfig is the Template with the choices made in onboarding.
 func FirstConfig(theme string, autoSave bool) string {
 	return strings.NewReplacer(
-		`theme = "dark"`, fmt.Sprintf("theme = %q", theme),
+		`theme = "`+DefaultTheme+`"`, fmt.Sprintf("theme = %q", theme),
 		"auto_save = false", fmt.Sprintf("auto_save = %t", autoSave),
 	).Replace(Template)
 }
@@ -206,7 +208,9 @@ func Load(path string) (Config, error) {
 	}
 	var problems []string
 	for _, key := range meta.Undecoded() {
-		problems = append(problems, "unknown setting "+key.String())
+		if !removed(key) {
+			problems = append(problems, "unknown setting "+key.String())
+		}
 	}
 	if c.Version != 1 {
 		problems = append(problems, fmt.Sprintf("version %d isn't supported", c.Version))
@@ -267,4 +271,16 @@ func EnsureFile(path, content string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// removed reports whether a key is one LazyCode used to read, for chats, so a config that still has
+// it isn't refused.
+func removed(key toml.Key) bool {
+	switch {
+	case len(key) == 2 && key[0] == "sessions":
+		return key[1] == "ask_before" || key[1] == "agent_memory_mb"
+	case len(key) >= 2 && key[0] == "harness":
+		return slices.Contains([]string{"format", "headless_args", "model_args", "effort_args", "resume_headless_args", "perm_args", "models", "efforts"}, key[1])
+	}
+	return false
 }

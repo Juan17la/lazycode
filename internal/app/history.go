@@ -70,6 +70,10 @@ func (a *app) pastRows() []aiRow {
 	known := map[string]bool{}
 	for _, e := range s.entries {
 		known[e.Harness+" "+e.ID] = true
+		if e.ToolID != "" { // The tool's own ID: OpenCode's History lists its sessions without the ses_.
+			known[e.Harness+" "+e.ToolID] = true
+			known[e.Harness+" "+strings.TrimPrefix(e.ToolID, "ses_")] = true
+		}
 	}
 	var list []aiRow
 	for i := range s.history {
@@ -139,9 +143,31 @@ func (a *app) entryOf(row aiRow) *sessionEntry {
 	return row.e
 }
 
-// resumes reports whether opening this entry again resumes its chat.
+// resumes reports whether opening this entry again resumes its chat. Claude Code saves a chat with
+// its first message, so one closed before that starts again; a tool that makes its own IDs needs to
+// have told us this one's.
 func (e *sessionEntry) resumes(h session.Harness) bool {
-	return len(h.ResumeArgs) > 0 && (e.Past || h.CanResume())
+	switch {
+	case len(h.ResumeArgs) == 0 || !e.Past && !h.CanResume():
+		return false
+	case h.LearnsID():
+		return e.toolID(h) != ""
+	case e.Harness == "Claude Code" && !e.Past:
+		return claudeSaved(e.ID) != ""
+	}
+	return true
+}
+
+// toolID is the ID the tool knows the thread by, if it isn't ours. OpenCode's History has its IDs
+// without the ses_ that it takes.
+func (e *sessionEntry) toolID(h session.Harness) string {
+	switch {
+	case e.ToolID != "":
+		return e.ToolID
+	case e.Past && h.LearnsID():
+		return "ses_" + strings.TrimPrefix(e.ID, "ses_")
+	}
+	return ""
 }
 
 // forkRow starts a new thread from the selected one's chat, where the tool can fork.
@@ -173,13 +199,7 @@ func (a *app) forkRow(row aiRow) {
 	if !inDir(a.dirPath(), dir) {
 		a.moveToPath(dir)
 	}
-	started := false
-	if a.native(e) {
-		started = a.startChat(e, h, id)
-	} else {
-		started = a.launch(e, h, h.Fork(id, newID), false)
-	}
-	if started {
+	if a.launch(e, h, h.Fork(id, newID), false) {
 		a.sessions.entries = append(a.sessions.entries, e)
 		a.sessions.past = nil
 		a.saveSessions()
@@ -206,7 +226,7 @@ func (a *app) searchThreads() {
 	var all []found
 	sw := &switcher{title: "Find a thread"}
 	for _, e := range a.sessions.entries {
-		if !e.isShell && !e.Hidden {
+		if e.listed() {
 			all = append(all, found{e: e})
 			sw.labels = append(sw.labels, e.marker()+" "+e.Name+"  · "+e.Harness+" · "+e.Dir)
 		}
@@ -244,7 +264,7 @@ func (a *app) drawPast(content rect) {
 	s := &a.sessions
 	content = readable(content)
 	maxX := content.x + content.w
-	lines := a.chatLines(nil, s.pastChat, strings.ToLower(strings.Fields(s.past.Harness)[0]), max(10, content.w-chatGutter-3))
+	lines := a.chatLines(s.pastChat, max(10, content.w-chatGutter-3))
 	rows := max(1, content.h-2)
 	s.scroll = max(0, min(s.scroll, len(lines)-rows))
 	a.drawChatLines(lines, rect{content.x, content.y, content.w, rows}, s.scroll)

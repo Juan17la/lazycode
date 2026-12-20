@@ -152,20 +152,20 @@ lc.key("ctrl+alt+y", "front")`)
 
 func TestLanguagePackAddsAServerAndStopsWithIt(t *testing.T) {
 	u := withPlugins(t, nil, func(root string) {
-		writePlugin(t, root, "rust", "1", "")
-		lang := "name = \"rust\"\nextensions = [\"rs\"]\n[server]\ncommand = \"rust-analyzer\"\n"
-		if err := os.WriteFile(filepath.Join(root, "rust", "language.toml"), []byte(lang), 0o644); err != nil {
+		writePlugin(t, root, "zig", "1", "")
+		lang := "name = \"zig\"\nextensions = [\"zig\"]\n[server]\ncommand = \"zls\"\n"
+		if err := os.WriteFile(filepath.Join(root, "zig", "language.toml"), []byte(lang), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	})
 	u.press("a")
-	u.wait("Added rust")
-	if srv, id, ok := lsp.ForPath("a.RS"); !ok || srv.Command != "rust-analyzer" || id != "rust" {
+	u.wait("Added zig")
+	if srv, id, ok := lsp.ForPath("a.ZIG"); !ok || srv.Command != "zls" || id != "zig" {
 		t.Fatalf("got %+v %q %v", srv, id, ok)
 	}
-	u.run("plugin off rust")
-	u.wait("Turned off rust")
-	if _, _, ok := lsp.ForPath("a.rs"); ok {
+	u.run("plugin off zig")
+	u.wait("Turned off zig")
+	if _, _, ok := lsp.ForPath("a.zig"); ok {
 		t.Fatal("still there after turning it off")
 	}
 }
@@ -217,6 +217,7 @@ func TestStoreBrowseAndInstall(t *testing.T) {
 	})
 	u.run("store")
 	u.wait("fromstore 1.0.0  From the store")
+	u.press("fromstore") // Language support comes first.
 	u.key(tcell.KeyEnter)
 	u.wait("Add plugin fromstore 1.0.0? Does store things")
 	u.wait("Only accept plugins you trust")
@@ -240,6 +241,7 @@ func TestStoreDeclineInstallsNothing(t *testing.T) {
 	})
 	u.run("store")
 	u.wait("fromstore 1.0.0")
+	u.press("fromstore")
 	u.key(tcell.KeyEnter)
 	u.wait("Add plugin fromstore")
 	u.key(tcell.KeyEsc)
@@ -254,7 +256,32 @@ func TestStoreUnreachableSaysSo(t *testing.T) {
 		a.storeApp.client = &store.Client{Index: "http://127.0.0.1:1/index.toml", HTTP: http.DefaultClient}
 	})
 	u.run("store")
-	u.wait("Couldn't open the store")
+	u.wait("Couldn't reach the store")
+	u.wait("Rust support")
+}
+
+func TestStoreInstallsLanguageSupportAfterConfirming(t *testing.T) {
+	log := fakeInstaller(t) // npm only: Python and TypeScript can install, Go and Rust can't.
+	u := startTweaked(t, nil, func(a *app) {
+		a.storeApp.client = &store.Client{Index: "http://127.0.0.1:1/index.toml", HTTP: http.DefaultClient}
+	})
+	u.run("store")
+	u.wait("Python support  npm install -g --prefix")
+	u.press("all languages")
+	u.key(tcell.KeyEnter)
+	u.wait("Install language support for Python, TypeScript, JS")
+	if _, err := os.Stat(log); err == nil {
+		t.Fatal("ran before confirming")
+	}
+	u.press("r")
+	for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		if data, _ := os.ReadFile(log); strings.Contains(string(data), "pyright") && strings.Contains(string(data), "typescript-language-server") {
+			break
+		}
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("the installs didn't run")
+		}
+	}
 }
 
 func TestColourPackColoursItsFiles(t *testing.T) {

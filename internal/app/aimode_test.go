@@ -38,7 +38,8 @@ func TestAIModeTogglesAndComesBack(t *testing.T) {
 func TestAIModeWithNoSessions(t *testing.T) {
 	u := withTool(t, "stay", nil)
 	u.alt('a')
-	u.wait("No threads yet. ✚ New thread starts one")
+	u.wait("No threads yet. Start one:")
+	u.wait("◇ New bot")
 	u.press("n")
 	u.wait("Start a session")
 	u.press("Fake")
@@ -123,4 +124,32 @@ func TestPinnedThreadsComeFirst(t *testing.T) {
 	if rows := a.aiRows(); rows[1].e != first || rows[2].e != newer {
 		t.Fatalf("pinned isn't first: %+v", rows)
 	}
+}
+
+func TestAIModeComesBackToTheThreadAfterATerminal(t *testing.T) {
+	u := withTool(t, "stay", nil)
+	u.startFake()
+	u.sendLine("hello")
+	u.wait("got: hello")
+	u.alt('a')
+	u.wait("Editor")
+	tool, _ := os.Executable()
+	name := strings.TrimSuffix(filepath.Base(tool), filepath.Ext(tool))
+	u.run("term " + tool) // A terminal in Code makes a shell the shown one, in AI mode.
+	u.wait("❯ " + name)
+	u.alt('a')
+	u.wait("got: hello") // The thread that was left.
+}
+
+func TestAIModeFirstTimeShowsTheLastThread(t *testing.T) {
+	u := withTool(t, "stay", nil)
+	u.startFake()
+	u.key(tcell.KeyCtrlBackslash)
+	time.Sleep(quietPeriod + 100*time.Millisecond) // So that it doesn't look busy.
+	u.run("q")
+	u.quit()
+
+	later := launch(t, u.dir)
+	later.alt('a') // Nothing was shown in this run yet, so the thread used last, asleep.
+	later.wait("Fake 1 is asleep")
 }

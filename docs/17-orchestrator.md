@@ -1,6 +1,6 @@
 # Orchestrator
 
-**Status:** Built. The questions at the end were answered as proposed on 2026-11-14 (D-47). O1 to O5 are built. O3 covers Claude Code only: Codex and OpenCode threads still open in their own screens. Approvals come over Claude's own pipe (`--permission-prompt-tool stdio`), so no MCP server was needed. O4's changes are seen from Claude's edit tools (Edit, Write, MultiEdit, NotebookEdit), which LazyCode snapshots before they run, not from what a command changes, and are kept in memory while the chat runs; undo uses those snapshots, as print mode has no way to Claude's own checkpoints. O5's worktrees go next to the repository, in `<repo>.worktrees/<branch>`, and are never removed by LazyCode; Open Pull Request is only tested as far as gh, as it needs a GitHub remote. Claude's questions (AskUserQuestion) show in the chat with their options, and the answers go back in the tool's input. Not covered yet: images. Codex's resume and fork flags (`codex resume`, `codex fork`) are untested, as it isn't installed here, and OpenCode has no fork.
+**Status:** Built. The questions at the end were answered as proposed on 2026-11-14 (D-47). O1, O2 and O5 are built. O3's native chat and O4's Changes, Todo, Undo Turn and usage bar were removed on 2026-12-17 with pipelines, the only threads that used them (D-51, D-52); History still draws past sessions as turns. Threads, Claude Code's included, open in the tool's own screen. Not covered yet: images. Codex's resume and fork flags (`codex resume`, `codex fork`) are untested, as it isn't installed here, and OpenCode has no fork.
 
 ## What it is
 
@@ -48,7 +48,7 @@ Each mode keeps its own state, so switching back and forth puts you where you we
 └──────────────────────────────────────────────────────────────────────┴───────────────────┘
 ```
 
-The sidebar is sections that fold, like Files today: **Threads** (this project's, by folder), **History** (every tool's past sessions), **Options** (tool, model, effort, permission mode, worktree), **Changes** (files the thread changed; Enter opens the diff in the main area), **Todo** (the agent's plan). A section can be moved to the second panel, like Code's views (P-31).
+The sidebar holds sections that fold, like Files today: **Threads** (this project's, by folder), **History** (every tool's past sessions), **Options** (tool, model, effort, permission mode, worktree), **Changes** (files a pipeline agent's chat changed; Enter opens the diff in the main area), **Todo** (the agent's plan, for the same). Pipelines is the pipeline, with its steps and agents, the paused pipelines and the earlier ones, grouped by run. A pipeline's agents are threads, but they stay out of Threads unless `t` shows one there. A section can be moved to the second panel, like Code's views (P-31).
 
 ## How it will be done
 
@@ -63,7 +63,7 @@ The hard choice is how LazyCode talks to the tools. Today it runs each tool's ow
 | OpenCode | `opencode serve`, HTTP plus events over SSE | Sessions, messages, permissions, file diffs, models |
 | Any other tool | None | Opens in the terminal, as today |
 
-Every thread can still be opened as the tool's own TUI (**Open in terminal**), on the same session ID, for anything the native view doesn't show. That keeps Q-33's promise for what we don't cover, and means nothing is lost if a protocol changes.
+Threads don't use the chat: each one is the tool's own TUI in a tab, on the same session ID, so anything the native view doesn't show is there. That keeps Q-33's promise for what we don't cover. The native chat is for a pipeline's agents, which the pipeline drives. **Open in terminal** is gone.
 
 LazyCode still implements no AI and holds no API keys: the tools keep their own logins, models and billing.
 
@@ -94,55 +94,20 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 7. **Search** across all threads and history, by title, text and folder.
 8. **Rename, archive, pin.** Archive only hides (Q-60 stands: never delete a tool's data).
 
-### O3: Native chat
+### O3 and O4: Native chat, changes and review (removed)
 
-9. **Conversation view**: Markdown with code highlighting (the existing tree-sitter), tool calls folded into one line each and opened with Enter, thinking folded.
-10. **Composer**: many lines, `@` for files from the project, `/` for the tool's commands, history with Up, and **queue a message** while the agent works.
-11. **Interrupt** (Esc twice) and **retry**.
-12. **Approvals inline**: allow once, always, deny, shown in the thread and in the list as `●`.
-13. **Model, effort and permission mode** in the composer's line: plan, ask, auto, full access.
-14. **Context and cost meter**: tokens used, context left, cost if the tool reports it.
-
-### O4: Changes and review
-
-15. **Changes section**: every file the thread changed, per turn and in total. Enter opens its diff in the main area, reusing the Git diff view, and Esc goes back to the chat.
-16. **Todo section**: the agent's plan and todo list, live.
-17. **Undo a turn**: put files back to before a turn, from the tool's own checkpoint where it has one, or from git.
-18. **Comment on a diff line** and send it to the agent as the next message.
+Built, then removed on 2026-12-17 (D-52). Only pipeline agents ever opened as a chat, so with pipelines gone nothing used it. Every thread runs in its tool's own screen.
 
 ### O5: Parallel agents
 
 19. **Worktree per thread**, optional: a new branch and folder, so several agents work on one repository at once. The thread shows its branch.
 20. **Commit, merge back, or open a PR** from the thread, through the existing Git code and `gh`.
-21. **Terminal per thread** in a drawer above the composer, in the thread's folder, for servers and tests.
+21. **Terminal per thread** in a drawer under the thread, in the thread's folder, for servers and tests.
 22. **Notifications** when a thread finishes or needs you (exists already, moves over).
 
-### Pipelines
+### Pipelines (removed)
 
-23. **A pipeline of agents** (◆ › Pipeline), shown in the main area when no thread is open, as columns of agent boxes joined by wires, each column with its constraints in a card under it:
-
-```text
-◇ Plan             ⚒ Implement ×3     ⚗ Test ×2          ✎ Document         ≡ Report    [+ column]
-               ╭─ Implement #1 ─╮
-             ┌▶│ ◐ working      │─┐  ╭─ Test #1 ──────╮
-             │ │ opus · high    │ ├─▶│ ○ waiting      │─┐
-╭─ Plan ───╮ │ ╰────────────────╯ │  │ sonnet         │ │  ╭─ Document ─╮   ╭─ Report ─╮
-│ ✓ done   │─┼▶╭─ Implement #2 ─╮ │  ╰────────────────╯ ├─▶│ ○ waiting  │──▶│ ○ waiting│
-│ opus     │ │ │ ● needs you    │─┤  ╭─ Test #2 ──────╮ │  ╰────────────╯   ╰──────────╯
-╰──────────╯ │ ╰────────────────╯ ├─▶│ ○ waiting      │─┘
-             └▶╭─ Implement #3 ─╮ │  │ haiku · low    │
-               │ ◐ working      │─┘  ╰────────────────╯
-               ╰────────────────╯
-╭─ Prompt ─╮   ╭─ Constraints ──╮    ╭─ Constraints ──╮    ...
-│ Add a…   │   │ Use node 20    │    │ 100 users/s    │
-╰──────────╯   ╰────────────────╯    ╰────────────────╯
-```
-
-   Set up: ←→ picks a column, ↑↓ an agent. Every agent has its own **model** (m), **effort** (e) and **task** (Enter: an implementer's part, a tester's checks, a writer's part), so three implementers can each take a part at their own effort, or two testers each a kind of check. Enter on Plan writes the prompt. c writes a column's constraints, which every agent of it follows. + adds an agent to the column (with the selected one's model and effort) and - removes the selected one, 1 to 5 each. a (or [+ column]) adds an Implement, Test or Document column after the selected one, and Delete removes it; Plan and Report are always there, and one Implement column is needed. p sets the agents' permission mode (acceptEdits by default), r runs it.
-
-   Run: the columns run left to right. Plan writes a plan split into one part per implementation agent, across every Implement column, naming the parts the user gave a task, and you approve it, re-roll it, or re-roll it with a note. The implementation agents of a column each take their part, at the same time, in the same folder. Test agents with a task make those checks; the others share the column's constraints, and all end with `VERDICT: PASS` or `VERDICT: FAIL`. If any fails you choose Correct (their reports go back to the Implement column before it, and the columns after run again) or Stop. Each column is told what the columns before it said. After the last column you approve the work or re-roll it with a note, which goes back to the first Implement column. Report writes the final report. Esc on a decision leaves it for later: d asks again.
-
-   Every agent is an ordinary Claude Code thread, started with its model and effort, so approvals, changes and undo work as in any thread, and Enter on its box opens it. An agent's approval also shows under the flow, where y allows it once, a always and n denies it, without opening the thread; the pipeline's header and the sidebar name the agent waiting. A question (AskUserQuestion) is answered in its thread. The sidebar has New, Pipeline and Close under its title, and the pipeline's state on a line of its own that opens it. A pipeline isn't saved; its threads are. n after it ends sets up a new one with the same columns and settings. The agents of a column share a folder; a worktree each is the upgrade if they get in each other's way.
+Pipelines, a flow of agents from Plan to Report, were built and then removed on 2026-12-17 before any release (D-51): they spent many tokens on a long process for little the user couldn't get from one thread.
 
 ### Not planned
 
@@ -153,8 +118,8 @@ Chosen from what T3 Code, Claude desktop's Code tab, Conductor and OpenCode's ap
 
 ## Risks
 
-- **The protocols aren't stable.** Claude's stream JSON and Codex's app-server change between versions. Each driver gets a recorded-transcript test, like `M0-08`, and Open in terminal is always there.
-- **Claude's approvals** need LazyCode to serve an MCP tool. If that's too much for O3, Claude threads start in a chosen permission mode and approvals open the terminal view.
+- **The protocols aren't stable.** Claude's stream JSON and Codex's app-server change between versions. Each driver gets a recorded-transcript test, like `M0-08`. Threads stay in the tools' own screens, so the protocols matter for pipeline agents only.
+- **Claude's approvals** need LazyCode to serve an MCP tool. If that's too much for O3, Claude agents start in a chosen permission mode and their approvals are answered in the pipeline's chat.
 - **Memory.** A native thread runs the tool headless, which is lighter than its TUI, but OpenCode's `serve` is one server per project. Sleeping (Q-58, Q-77) applies the same way.
 - **History size.** Claude's folder can hold thousands of files. The list reads names and first lines only, and loads a conversation when opened.
 

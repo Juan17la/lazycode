@@ -81,21 +81,30 @@ func TestBackgroundIsPaintedByRegion(t *testing.T) {
 	u.wait("Editor")
 }
 
-func TestModalSpacesItsOptions(t *testing.T) {
+// Every window is spaced the same way, whatever the terminal's size: options one under the other, and
+// a blank row above each section.
+func TestModalSpacingIsTheSameEverywhere(t *testing.T) {
 	u := start(t, nil) // start, not launch: launch alone would write the real settings.
 	u.run("appearance")
 	u.wait("Text style")
 	_, icons := u.find("Icons")
 	_, text := u.find("Text style")
-	if text-icons != 2 {
+	if text-icons != 1 {
 		t.Fatalf("options are %d rows apart", text-icons)
 	}
 	u.key(tcell.KeyEsc)
 
-	u.run("settings") // Too tall for the screen: the gaps go, and it scrolls to the selection.
+	u.run("settings")
 	u.wait("Word wrap")
-	u.key(tcell.KeyUp) // Round to the last row.
-	u.wait("Open projects.toml")
+	_, wrap := u.find("Word wrap")
+	_, save := u.find("Auto-save")
+	_, tab := u.find("Tab size")
+	_, section := u.find("Appearance ─")
+	if save-wrap != 1 || section-tab != 2 {
+		t.Fatalf("options %d rows apart, the next section %d", save-wrap, section-tab)
+	}
+	u.key(tcell.KeyUp) // Round to the last row, scrolling if it has to.
+	u.wait("Show the welcome screen again")
 }
 
 func TestThemeCommandPreviewsCancelsAndSaves(t *testing.T) {

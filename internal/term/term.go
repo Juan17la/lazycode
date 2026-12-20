@@ -52,6 +52,11 @@ type Tab struct {
 	exited chan struct{}
 	code   int // Set before exited closes.
 	stop   sync.Once
+	// Stop's (stop.go).
+	halt, hurry sync.Once
+	force       chan struct{}
+	left        bool         // Something the command started was left running as it ended. Set before exited closes.
+	tee         func([]byte) // Gets the output as well as the screen.
 
 	lastOutput atomic.Int64 // When output last arrived, in Unix nanoseconds.
 	bells      atomic.Int64 // How many times the command has rung the bell.
@@ -63,6 +68,11 @@ type Tab struct {
 // Start runs args in dir. onOutput runs on another goroutine whenever the screen
 // changes or the command exits, so it must not block.
 func Start(dir string, args []string, width, height int, onOutput func()) (*Tab, error) {
+	return StartTee(dir, args, width, height, onOutput, nil)
+}
+
+// StartTee is Start, and gives tee the output too, from that other goroutine. tee can't keep it.
+func StartTee(dir string, args []string, width, height int, onOutput func(), tee func([]byte)) (*Tab, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("no command given")
 	}
@@ -93,6 +103,8 @@ func Start(dir string, args []string, width, height int, onOutput func()) (*Tab,
 		pty:    p,
 		cmd:    cmd,
 		exited: make(chan struct{}),
+		force:  make(chan struct{}),
+		tee:    tee,
 	}
 	t.emu.SetScrollbackSize(scrollbackLines)
 	t.lastOutput.Store(time.Now().UnixNano())
@@ -110,6 +122,7 @@ func Start(dir string, args []string, width, height int, onOutput func()) (*Tab,
 		if cmd.ProcessState != nil {
 			t.code = cmd.ProcessState.ExitCode()
 		}
+		t.left = groupAlive(cmd.Process.Pid)
 		close(t.exited)
 		onOutput()
 	}()
@@ -142,6 +155,9 @@ func (t *Tab) pumpOutput(onOutput func()) {
 		n, err := t.pty.Read(buf)
 		if n > 0 {
 			t.write(buf[:n])
+			if t.tee != nil {
+				t.tee(buf[:n])
+			}
 			onOutput()
 		}
 		if err != nil {
@@ -359,7 +375,9 @@ func (t *Tab) Close() {
 // Resize changes the size of the screen and tells the command.
 func (t *Tab) Resize(width, height int) {
 	t.resizeScreen(width, height)
-	t.pty.Resize(width, height) //nolint:errcheck // Fails only once the command is gone.
+	if done, _ := t.Exited(); !done { // Its terminal may be closed, and Windows can't be told about that.
+		t.pty.Resize(width, height) //nolint:errcheck // Fails only once the command is gone.
+	}
 }
 
 // SetScrollback sets how many lines the tab keeps. See scrollbackLines for what they cost.

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -34,8 +35,7 @@ const (
 type sessionEntry struct {
 	session.Session
 	isShell     bool
-	tab         *tabItem  // Nil while it's sleeping, or shown as a chat.
-	chat        *chat     // A native thread's, while it runs (O3).
+	tab         *tabItem  // Nil while it's sleeping.
 	drawer      *term.Tab // The thread's terminal, in a drawer (O5).
 	drawerOn    bool
 	drawerW     int
@@ -47,6 +47,9 @@ type sessionEntry struct {
 	ignoreUntil time.Time
 	cpu         time.Duration // The last CPU sample, for sleeping.
 	cpuAt       time.Time     // When it was taken, or zero if there's none.
+	// Learning the tool's own session ID (learnid.go): since when, when to try next, and the output last tried for.
+	learnFrom, learnAt, learnSeen time.Time
+	learnGap                      time.Duration
 }
 
 // sessionList is the AI sessions view's state. The tests replace its functions, so that they don't
@@ -64,7 +67,9 @@ type sessionList struct {
 	past        *session.Past
 	pastChat    *chat // past's turns, laid out as a chat.
 	scroll      int
-	inDrawer    bool // The shown thread's drawer has the keys, not its chat or tool.
+	inDrawer    bool      // The shown thread's drawer has the keys, not its chat or tool.
+	place       orchPlace // What Orchestrator showed when it was left (aimode.go).
+	learning    bool      // A tool is being asked for its session IDs.
 	send        func(title, body string)
 	cpuOf       func(pid int) (time.Duration, error)
 }
@@ -81,6 +86,9 @@ func (a *app) loadSessions() {
 		a.message = err.Error() // Losing this only loses the list (doc 08).
 	}
 	for _, one := range saved {
+		if one.Pipeline != "" || one.Headless {
+			continue // Agents of the removed pipelines, and chats: the tools still have them, in History.
+		}
 		s.entries = append(s.entries, &sessionEntry{Session: one})
 	}
 }
@@ -102,7 +110,7 @@ func (a *app) saveSessions() {
 }
 
 func (a *app) harness(name string) (session.Harness, bool) {
-	all := session.Merge(a.cfg.Harness)
+	all := a.allTools()
 	i := slices.IndexFunc(all, func(h session.Harness) bool { return h.Name == name })
 	if i < 0 {
 		return session.Harness{}, false
@@ -112,18 +120,16 @@ func (a *app) harness(name string) (session.Harness, bool) {
 
 // aiRow is one line of the AI tree: a project, a folder, or a session (with e set).
 type aiRow struct {
-	key    string // Folds the group: "p:" and the project's name, or "d:" and the folder.
-	label  string
-	depth  int
-	e      *sessionEntry
-	past   *session.Past // A History row.
-	change *changedFile  // A Changes row (O4).
-	todo   *todo         // A Todo row.
+	key   string // Folds the group: "p:" and the project's name, or "d:" and the folder.
+	label string
+	depth int
+	e     *sessionEntry
+	past  *session.Past // A History row.
 }
 
-// aiRows is the AI tree: every project's sessions, not shells, which stay in Code, under the folder each tool was opened in, newest
+// threadRowsAll is the Threads tab's tree: every project's sessions, not shells, which stay in Code, under the folder each tool was opened in, newest
 // first. Hidden ones stay saved, but aren't shown. A folder in no project goes under Other folders.
-func (a *app) aiRows() []aiRow {
+func (a *app) threadRowsAll() []aiRow {
 	type group struct {
 		name string
 		dirs []string
@@ -135,7 +141,7 @@ func (a *app) aiRows() []aiRow {
 		g := &group{name: p.Name, of: map[string][]*sessionEntry{}}
 		for _, dir := range p.Dirs {
 			for _, e := range a.sessions.entries {
-				if !e.Hidden && !e.isShell && !placed[e] && inDir(dir, e.home()) {
+				if e.listed() && !placed[e] && inDir(dir, e.home()) {
 					placed[e] = true
 					g.of[dir] = append(g.of[dir], e)
 				}
@@ -148,7 +154,7 @@ func (a *app) aiRows() []aiRow {
 	}
 	other := &group{name: "Other folders", of: map[string][]*sessionEntry{}}
 	for _, e := range a.sessions.entries {
-		if !e.Hidden && !e.isShell && !placed[e] {
+		if e.listed() && !placed[e] {
 			if len(other.of[e.home()]) == 0 {
 				other.dirs = append(other.dirs, e.home())
 			}
@@ -189,7 +195,6 @@ func (a *app) aiRows() []aiRow {
 			}
 		}
 	}
-	rows = append(rows, a.threadRows()...)
 	return append(rows, a.historyRows()...)
 }
 
@@ -323,16 +328,78 @@ func (a *app) openHiddenPicker() {
 	a.switcher = s
 }
 
+// allTools are every AI tool LazyCode knows, the built-in ones and the config's, each with its command
+// found on this machine: on the PATH, or where installers put them when the PATH doesn't say.
+func (a *app) allTools() []session.Harness {
+	all := session.Merge(a.cfg.Harness)
+	for i := range all {
+		if path := findTool(all[i].Command); path != "" {
+			all[i].Command = path
+		}
+	}
+	return all
+}
+
+// tools are the AI tools to offer: only the ones installed on this machine.
+func (a *app) tools() []session.Harness {
+	return slices.DeleteFunc(a.allTools(), func(h session.Harness) bool {
+		_, err := exec.LookPath(h.Command)
+		return err != nil
+	})
+}
+
+// toolDirs are where AI tools' installers put them, for a PATH that doesn't have them, such as when
+// LazyCode is started from a desktop launcher rather than a shell.
+func toolDirs() []string {
+	home, _ := os.UserHomeDir() //nolint:errcheck // No home, only the system's folders.
+	dirs := []string{"/usr/local/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin"}
+	if home != "" {
+		for _, d := range []string{".local/bin", ".claude/local", ".opencode/bin", ".bun/bin", ".npm-global/bin", ".npm/bin", ".yarn/bin",
+			".volta/bin", ".deno/bin", ".cargo/bin", "go/bin", ".amp/bin", ".goose/bin", "bin", "AppData/Roaming/npm"} {
+			dirs = append(dirs, filepath.Join(home, d))
+		}
+		nvm, _ := filepath.Glob(filepath.Join(home, ".nvm", "versions", "node", "*", "bin")) //nolint:errcheck // A bad pattern can't happen.
+		dirs = append(dirs, nvm...)
+	}
+	return dirs
+}
+
+// findTool is the full path of a command: from the PATH, or one of toolDirs. "" when it isn't installed.
+func findTool(command string) string {
+	if command == "" {
+		return ""
+	}
+	if path, err := exec.LookPath(command); err == nil {
+		return path
+	}
+	if strings.ContainsRune(command, filepath.Separator) {
+		return ""
+	}
+	names := []string{command}
+	if runtime.GOOS == "windows" {
+		names = append(names, command+".exe", command+".cmd")
+	}
+	for _, dir := range toolDirs() {
+		for _, name := range names {
+			path := filepath.Join(dir, name)
+			if info, err := os.Stat(path); err == nil && !info.IsDir() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0) {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
 // openSessionPicker asks which tool to start (doc 10).
 func (a *app) openSessionPicker() {
-	tools := session.Merge(a.cfg.Harness)
+	tools := a.tools()
+	if len(tools) == 0 {
+		a.message = "No AI tools found on this machine: install Claude Code, Codex, OpenCode or Gemini CLI, or add one in the config."
+		return
+	}
 	s := &switcher{title: "Start a session"}
 	for _, h := range tools {
-		label := h.Name
-		if _, err := exec.LookPath(h.Command); err != nil {
-			label += "  (not installed)"
-		}
-		s.labels = append(s.labels, label)
+		s.labels = append(s.labels, h.Name)
 	}
 	s.pick = func(i int) { a.startSession(tools[i]) }
 	a.switcher = s
@@ -350,16 +417,9 @@ func (a *app) nextName(tool string) string {
 	}
 }
 
-// startThread runs a new thread: as a chat where it can be one, or in the tool's screen.
+// startThread runs a new thread in the tool's screen.
 func (a *app) startThread(e *sessionEntry, h session.Harness) bool {
-	if a.native(e) {
-		if _, err := exec.LookPath(h.Command); err != nil {
-			a.message = h.Name + " isn't installed: can't find " + h.Command
-			return false
-		}
-		return a.startChat(e, h, "")
-	}
-	return a.launch(e, h, h.Args(e.ID, false), false)
+	return a.launch(e, h, h.ArgsTool(e.ID, e.toolID(h), false), false)
 }
 
 // launch runs the tool with args and gives the entry its tab. It reports whether that worked.
@@ -387,6 +447,7 @@ func (a *app) launch(e *sessionEntry, h session.Harness, args []string, resume b
 	if resume {
 		e.resumedAt = time.Now()
 	}
+	a.beginLearn(e, h)
 	return true
 }
 
@@ -396,12 +457,6 @@ func (a *app) openEntry(e *sessionEntry) {
 	a.enterOrchestrator()
 	if !inDir(a.dirPath(), e.home()) {
 		a.moveToPath(e.home())
-	}
-	if e.chat != nil {
-		e.Used, a.sessions.cur, a.sessions.past = time.Now(), e, nil
-		a.tabFocused = true
-		a.saveSessions()
-		return
 	}
 	if e.tab != nil {
 		st, p := a.findTab(e.tab)
@@ -419,17 +474,8 @@ func (a *app) openEntry(e *sessionEntry) {
 		a.message = e.Harness + " isn't in the tool list any more, so " + e.Name + " can't start."
 		return
 	}
-	if a.native(e) {
-		if _, err := exec.LookPath(h.Command); err != nil {
-			a.message = h.Name + " isn't installed: can't find " + h.Command
-			return
-		}
-		a.startChat(e, h, "")
-		a.saveSessions()
-		return
-	}
-	resume := e.resumes(h) // Without resume fields it starts afresh (Q-59).
-	a.launch(e, h, h.Args(e.ID, resume), resume)
+	resume := e.resumes(h) // Without resume fields, or a session the tool never saved, it starts afresh (Q-59).
+	a.launch(e, h, h.ArgsTool(e.ID, e.toolID(h), resume), resume)
 }
 
 func (a *app) findTab(it *tabItem) (*dirState, *pane) {
@@ -444,10 +490,7 @@ func (a *app) findTab(it *tabItem) (*dirState, *pane) {
 }
 
 // tabClosed runs as any tab closes. A closed AI session can come back. A shell can't.
-func (a *app) tabClosed(st *dirState, it *tabItem) {
-	if st.play == it {
-		st.play = nil
-	}
+func (a *app) tabClosed(it *tabItem) {
 	e := it.sess
 	if e == nil {
 		return
@@ -481,11 +524,8 @@ func (a *app) doInSessionsView(action string) bool {
 			a.showPast(row.past)
 		case row.e != nil:
 			a.openEntry(row.e)
-		case row.change != nil:
-			a.openDiff(row.change)
-		case row.todo != nil:
 		default:
-			a.fold(row.key, !s.folded[row.key])
+			a.fold(row.key, !a.isFolded(row.key))
 		}
 	case "tree.open":
 		if ok && row.e == nil {
@@ -581,7 +621,6 @@ func (a *app) hideEntry(e *sessionEntry) {
 	if s.cur == e {
 		s.cur = nil
 	}
-	e.stopChat()
 	e.closeDrawer()
 	if e.tab != nil {
 		if st, p := a.findTab(e.tab); st != nil {
@@ -616,9 +655,7 @@ func (a *app) drawSessions(r rect) {
 	s := &a.sessions
 	a.selected(list)
 	if len(list) == 0 {
-		a.put(r.x+1, y0, maxX, "No threads yet", a.th.muted)
-		a.put(r.x+1, y0+1, maxX, "n starts one", a.th.muted)
-		a.put(r.x+1, y0+2, maxX, "Del removes one", a.th.muted)
+		a.drawEmptySidebar(r.x+1, y0, maxX)
 		return
 	}
 	top := max(0, s.sel-rows+1)
@@ -628,6 +665,9 @@ func (a *app) drawSessions(r rect) {
 		area: rect{r.x, y0, r.w, rows},
 		click: func(_, y int, _ tcell.ModMask) {
 			if i := top + y - y0; i >= 0 && i < len(list) {
+				if a.pageDocked() { // Back from Bots to the thread clicked.
+					a.closePage()
+				}
 				s.sel = i
 				a.doInSessionsView("tree.select")
 			}
@@ -645,10 +685,6 @@ func (a *app) drawSessions(r rect) {
 				a.screen.SetContent(cx, y, ' ', nil, a.th.active)
 			}
 		}
-		if row.change != nil || row.todo != nil {
-			a.drawThreadRow(row, x, y, maxX, sel)
-			continue
-		}
 		if p := row.past; p != nil { // Its title, and where it ran: the period's heading says when.
 			where := "" // The title comes first: the folder only shows in a wide sidebar.
 			if maxX-x >= 44 {
@@ -664,16 +700,12 @@ func (a *app) drawSessions(r rect) {
 			switch {
 			case strings.HasPrefix(row.key, "p:"):
 				style = a.th.primary.Bold(true)
-			case row.key == changesKey:
-				style = a.th.icon["yellow"].Bold(true)
-			case row.key == todoKey:
-				style = a.th.icon["cyan"].Bold(true)
 			case row.key == historyKey:
 				style = a.th.icon["purple"].Bold(true)
 			case strings.HasPrefix(row.key, historyKey): // A period of History.
 				style = a.th.muted.Italic(true)
 			}
-			a.put(x, y, maxX, either(s.folded[row.key], "▸ ", "▾ ")+row.label, pick(sel, a.th.active.Bold(true), style))
+			a.put(x, y, maxX, either(a.isFolded(row.key), "▸ ", "▾ ")+row.label, pick(sel, a.th.active.Bold(true), style))
 			continue
 		}
 		e := row.e
@@ -701,7 +733,7 @@ func (a *app) drawSessions(r rect) {
 // Time.
 
 // isViewing reports whether the user is in this tab now. Notifications skip it (doc 10).
-func (a *app) isViewing(it *tabItem) bool { return a.tabFocused && a.tab() == it }
+func (a *app) isViewing(it *tabItem) bool { return a.page == nil && a.tabFocused && a.tab() == it }
 
 // isVisible reports whether a tab is on screen, even if another has focus.
 func (a *app) isVisible(it *tabItem) bool {
@@ -720,6 +752,7 @@ func (a *app) housekeeping(now time.Time) {
 		}
 		a.updateEntry(e, now)
 		if e.tab != nil && !e.isShell {
+			a.learnToolID(e, now)
 			a.maybeSleep(e, now)
 		}
 	}
@@ -808,20 +841,25 @@ func (a *app) sleepEntry(e *sessionEntry) {
 func (a *app) quitCommand() {
 	working := 0
 	for _, e := range a.sessions.entries {
-		if e.chat != nil && e.chat.busy {
-			working++
-		}
 		if !e.isShell && e.tab != nil && e.tab.term != nil {
 			if done, _ := e.tab.term.Exited(); !done && time.Since(e.tab.term.LastOutput()) < quietPeriod {
 				working++
 			}
 		}
 	}
-	if working == 0 {
+	running, _ := a.runs.count()
+	if working == 0 && running == 0 {
 		a.askQuit(map[*buffer.File]bool{})
 		return
 	}
-	a.ask(fmt.Sprintf("%d session(s) look busy, and quitting stops them.", working),
+	warning := fmt.Sprintf("%d session(s) look busy, and quitting stops them.", working)
+	switch {
+	case working == 0:
+		warning = fmt.Sprintf("%d running, which quitting stops: %s.", running, a.runs.names(nil))
+	case running > 0:
+		warning = fmt.Sprintf("%d session(s) look busy and %d running, and quitting stops them: %s.", working, running, a.runs.names(nil))
+	}
+	a.ask(warning,
 		choice{'q', "Quit", func() { a.askQuit(map[*buffer.File]bool{}) }},
 		choice{'c', "Cancel", func() {}})
 }

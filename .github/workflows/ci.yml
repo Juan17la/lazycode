@@ -85,6 +85,52 @@ jobs:
         if: runner.os == 'Windows'
         run: .\scripts\test-install.ps1
 
+  # The real language servers, installed as a user would, each through LazyCode's client
+  # (internal/lsp/real_servers_test.go). The ones seen passing must; the rest only report until they have.
+  servers:
+    name: language servers ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Install language servers
+        shell: bash
+        run: |
+          npm install -g pyright typescript-language-server typescript@6 intelephense bash-language-server yaml-language-server vscode-langservers-extracted
+          go install golang.org/x/tools/gopls@latest
+          pipx install clangd
+          python3 -c "import os; print(os.path.expanduser('~/.local/bin'))" >> "$GITHUB_PATH" || python -c "import os; print(os.path.expanduser('~/.local/bin'))" >> "$GITHUB_PATH"
+      - name: Servers seen passing
+        shell: bash
+        env:
+          LAZYCODE_REAL_SERVERS: gopls,pyright,typescript-language-server,clangd,intelephense,vscode-json-language-server,vscode-html-language-server,vscode-css-language-server,bash-language-server,yaml-language-server
+        run: go test -count=1 -run TestRealServers -v ./internal/lsp
+      - name: Install the other servers
+        continue-on-error: true
+        shell: bash
+        run: |
+          rustup component add rust-analyzer
+          dotnet tool install --global csharp-ls && python3 -c "import os; print(os.path.expanduser('~/.dotnet/tools'))" >> "$GITHUB_PATH"
+          if [ "$RUNNER_OS" = macOS ]; then brew install jdtls lua-language-server taplo; fi
+      - name: Servers not yet seen passing
+        continue-on-error: true
+        shell: bash
+        run: |
+          servers=rust-analyzer,csharp-ls
+          if [ "$RUNNER_OS" = macOS ]; then servers="$servers,jdtls,lua-language-server,taplo"; fi
+          LAZYCODE_REAL_SERVERS=$servers go test -count=1 -run TestRealServers -v ./internal/lsp
+
   # M0-07: real terminals with simulated key presses. Kitty runs on a virtual display,
   # and must pass. The other two depend on what the runners allow, so they only report:
   # a failure there means keytest has to be run by hand.

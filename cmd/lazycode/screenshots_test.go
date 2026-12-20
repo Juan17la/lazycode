@@ -156,7 +156,7 @@ path = %q
 	shot("search")
 
 	// 5. Every action, grouped by task, and each one can be given a new key.
-	d.key(tcell.KeyF1, 0)
+	d.alt('k')
 	d.wait("Shortcuts")
 	shot("shortcuts")
 }
