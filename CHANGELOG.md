@@ -52,6 +52,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Rust shows as installed only once `rust-analyzer` really is: rustup puts a stand-in on the PATH that fails until its component is added.
 - Every window (Settings, Appearance, Themes, Plugins, Shortcuts and the rest) is spaced the same way: options one under the other, and a blank row above each section and around a note. Before, options had a blank row between them in some windows and not in others, and lost it when the terminal was short. Notes wrap instead of being cut off.
 - A message set by a click, such as "Deleted a.txt. Ctrl+Z brings it back.", stays on the status line. The button's release used to wipe it at once.
+- The Run window stays put while a command starts printing. It used to grow a row per line of output and move up, so a click could land on the row below the one aimed at.
 - Orchestrator's header buttons stay in sight when a thread's name or folder is long. They used to be pushed off, leaving no way to them but the ◆ menu.
 - Orchestrator comes back to what was shown when you left it: a thread or a past session, with the focus it had. It used to go to the thread used last.
 - OpenCode answered "Free usage limit reached" in threads. LazyCode had made up the session IDs, which the free tier refuses. OpenCode now makes its own session, and LazyCode learns its ID and resumes it. A thread saved before this starts afresh.
