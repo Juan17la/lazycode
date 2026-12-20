@@ -164,6 +164,9 @@ func (a *app) openRunSetup(e *runEnv) {
 				for _, l := range lines {
 					rows = append(rows, modalRow{label: runewidth.Truncate(l.Text, 78, "…")})
 				}
+				for range runLogLines - max(len(lines), 1) { // Its full height: a window that grows as output comes moves rows from under a click.
+					rows = append(rows, modalRow{})
+				}
 			}
 			return rows
 		}})
