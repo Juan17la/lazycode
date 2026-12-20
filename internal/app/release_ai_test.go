@@ -144,10 +144,8 @@ func TestBotEditDuplicateAndReset(t *testing.T) {
 	u.press("x")
 	u.wait("Delete ")
 	u.press("y")
-	u.wait("Deleted architect.md.")
-	if _, err := os.Stat(bot); !os.IsNotExist(err) {
-		t.Fatalf("still there: %v", err)
-	}
+	// Not the message: the open tab's "changed on disk" notice can replace it.
+	u.until(func() bool { _, err := os.Stat(bot); return os.IsNotExist(err) })
 
 	u.press("d")
 	u.wait("now replaces Architect")
