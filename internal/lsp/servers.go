@@ -1,12 +1,14 @@
 package lsp
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Server says how to run a language server. LazyCode doesn't bundle any, and never runs through a
@@ -112,7 +114,12 @@ func (s Server) Installed() bool {
 	if s.Name != rustAnalyzer.Name || err != nil || filepath.Dir(rustup) != filepath.Dir(path) {
 		return true
 	}
-	return exec.Command(rustup, "which", s.Command).Run() == nil
+	// Asked while a screen is drawn, so it mustn't stall: rustup would otherwise install a missing toolchain first.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, rustup, "which", s.Command)
+	cmd.Env = append(os.Environ(), "RUSTUP_AUTO_INSTALL=0")
+	return cmd.Run() == nil
 }
 
 // Language is a language with a server configured by default (FR-4.1).
