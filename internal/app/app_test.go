@@ -1219,6 +1219,11 @@ func writeSettings(t *testing.T, name, content string) {
 
 func prepared(t *testing.T, dir string, settings map[string]string) *ui {
 	t.Helper()
+	return preparedTweaked(t, dir, settings, func(*app) {})
+}
+
+func preparedTweaked(t *testing.T, dir string, settings map[string]string, tweak func(*app)) *ui {
+	t.Helper()
 	root := filepath.Dir(dir)
 	t.Setenv("HOME", root)
 	t.Setenv("USERPROFILE", root)
@@ -1231,7 +1236,7 @@ func prepared(t *testing.T, dir string, settings map[string]string) *ui {
 	for name, content := range settings {
 		writeSettings(t, name, content)
 	}
-	return launch(t, dir)
+	return launchTweaked(t, dir, tweak)
 }
 
 func workDir(t *testing.T, files map[string]string) string {

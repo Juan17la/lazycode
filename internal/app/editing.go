@@ -26,7 +26,6 @@ type tabItem struct {
 	w, h int // The size the terminal was last told.
 	ed   *editor.Editor
 	sess *sessionEntry // Set if it's listed in the AI sessions view.
-	play bool          // Started by :play.
 }
 
 // marker tells a terminal tab apart from a file and an AI tab from a shell, in the symbols Claude Code
@@ -78,6 +77,7 @@ func (a *app) openSelected() {
 // openFile opens a file in the focused pane. An already open file isn't opened twice:
 // it says so, and goes there (Q-15).
 func (a *app) openFile(st *dirState, path string) {
+	a.closePage()
 	for _, p := range st.panes() {
 		for i, it := range p.tabs {
 			if it.ed != nil && it.ed.File.Path == path {

@@ -27,7 +27,7 @@ Three ideas shape it:
 | **Runs on** | Linux, macOS and Windows, in the terminal you already use |
 | **Install** | One command, one file. No runtime, no `sudo`, no administrator |
 | **Editing** | Ordinary keys, like VS Code: multiple cursors, find and replace, undo, word wrap, mouse and drag |
-| **Languages** | Syntax colours for Go, Python, JavaScript, TypeScript, Rust, C, JSON, shell, HTML and CSS. Go to definition, rename and format through `gopls`, `pyright` and `typescript-language-server` |
+| **Languages** | Syntax colours for Go, Python, JavaScript, TypeScript, Rust, C, C++, C#, Java, PHP, Ruby, Lua, JSON, YAML, TOML, shell, HTML and CSS. Suggestions, go to definition, rename and format through each language's server, such as `gopls`, `pyright`, `typescript-language-server`, `jdtls` or `csharp-ls` |
 | **AI tools** | Claude Code, OpenCode and Codex out of the box, and any other command-line tool with a few lines of config |
 | **Terminals** | Terminal tabs and a dock under the code, for shells and servers. AI sessions have Orchestrator |
 | **Git** | Status, stage, commit, branches, merge, diffs and history. GitHub through `gh` |
@@ -73,7 +73,7 @@ Alt+F searches every file in the folder. Results are grouped by file, and a repl
 
 ### Every key in one place
 
-F1 lists every action, grouped by task, with its key. Type to filter, and press Enter on an action to give it a new key.
+F1 opens the command palette, as in VS Code: every command, with its key. Type any words of its name and press Enter to run it. Alt+K lists every action grouped by task, and Enter there gives one a new key.
 
 ![The Shortcuts window, with the Move around, Show, and Make and run groups.](docs/images/shortcuts.png)
 
@@ -115,7 +115,7 @@ To update, type `:update` inside LazyCode. It checks the checksum and replaces i
 4. Ask it for a change. Open files update as it writes them, with the changed lines marked.
 5. Press Alt+G to see the diff, then C to write a message and commit.
 
-Press F1 at any time to see every key, or F10 for the menus.
+Press F1 at any time to find any command and its key, or F10 for the menus.
 
 LazyCode opens on the current folder. To group folders into projects, create `projects.toml` in your config folder: `~/.config/lazycode/` on Linux, `~/Library/Application Support/lazycode/` on macOS, or `%AppData%\lazycode\` on Windows. Or use Alt+Shift+P, which writes it for you.
 
@@ -153,7 +153,8 @@ This is a free-time project. There is no guaranteed response time for issues or 
 |---|---|---|
 | Menus (or `:menu`) | Alt+M or F10 | Ctrl+K then M, or F10 |
 | Settings (or `:settings`) | Alt+S | Ctrl+K then S |
-| Shortcuts, which can also change them (or `:shortcuts`) | Alt+K or F1 | Ctrl+K then K, or F1 |
+| Command palette: find and run any command, and see its key | F1 | F1 |
+| Shortcuts, which can also change them (or `:shortcuts`) | Alt+K | Ctrl+K then K |
 | Switch project (or `:project`). Starts on the last one, so Alt+P then Enter goes back. 1–9 pick. | Alt+P, also inside a terminal | Ctrl+K then P |
 | Switch directory (or `:dir`), the same way | Alt+D, also inside a terminal | Ctrl+K then D |
 | New project (or `:project new`) | Alt+Shift+P | Ctrl+K then Shift+P |
@@ -170,7 +171,7 @@ This is a free-time project. There is no guaranteed response time for issues or 
 | Search this directory (or `:search`) | Alt+F | Ctrl+K then F |
 | Show Git (or `:git`) | Alt+G | Ctrl+K then G |
 | Open a file by name | Ctrl+P | Ctrl+P |
-| Run this directory's project (or `:play`) | Alt+R | Ctrl+K then R |
+| Run this folder's environment, and see its logs (or `:play`) | Alt+R | Ctrl+K then R |
 | Word wrap (or `:wrap`) | Alt+Z | Ctrl+K then Z |
 | Move the views to the other panel, or a terminal between the editor area and the dock (or `:view`, `:move`) | Alt+V, also inside a terminal | Ctrl+K then V |
 | Leave a tab for the file tree, and go back in | Ctrl+Space (Ctrl+\\ only leaves) | Ctrl+Space |
@@ -183,7 +184,7 @@ Inside a terminal tab, every key goes to the tool except Ctrl+Space and Ctrl+\\ 
 
 The mouse works too: click files, tabs, cursor positions and question answers, and scroll with the wheel. LazyCode takes the mouse to do this, so hold Shift to select text the terminal's own way.
 
-In Orchestrator's sidebar: Enter goes to a session or resumes it, N starts one, F2 renames it, and Delete takes it off the list without touching the tool's data. Under the threads, **History** lists the past sessions of Claude Code, Codex and OpenCode, from every project, including ones you never started here. Enter reads one in the main area, and Enter again resumes it as a thread. F forks it into a new thread, P pins it to the top, F2 renames it, Delete archives it, / searches every thread and past session, and R reads History again. LazyCode never writes to the tools' own files. Claude Code threads open as a **chat** in Orchestrator, drawn by LazyCode instead of the tool's screen: answers with highlighted code, each tool call on one line (click it, or Ctrl+O for all, to see its output), and permission requests in the chat (Y allows once, A always, N denies), and its questions too (a number picks an answer). Type in the composer at the bottom: @ completes a file, / one of the tool's commands, Up goes back through what you sent, Alt+Enter adds a line, and a message sent while it works waits its turn. Esc twice interrupts, Ctrl+R sends the last message again, and Shift+Tab changes the permission mode. The line under the composer shows the model, the mode, how much context is used and the cost. The ◆ menu changes the model, effort and mode, and **Open in Terminal** shows the same chat in the tool's own screen. While a chat runs, the sidebar also shows **Changes**, the files its edits changed, and **Todo**, the agent's list. Enter on a changed file shows its diff in the main area, over all the chat's turns, and T goes through them one turn at a time. C on a line of the diff asks for a comment and sends it to the agent with the line, and Esc goes back to the chat. **Undo Turn…** in the ◆ menu puts the files back to before a turn, after asking, and tells the agent with your next message. Only the edit tools' changes are seen, not what a command changes, and they're kept while the chat runs. W in the sidebar, or **New Thread in a Worktree…** in the ◆ menu, starts a thread on a new branch in its own folder, next to the repository's in `<repo>.worktrees`, so several agents can work on one repository at once; the thread's title shows its branch. From the ◆ menu a thread commits everything changed in its folder (**Commit Thread…**), merges its branch back into the folder it was made from once that's committed (**Merge Thread Back**), or pushes its branch and opens a pull request with gh (**Open Pull Request**). LazyCode never removes a worktree: `git worktree remove` does. Alt+T in Orchestrator opens the thread's own terminal in a drawer above the composer, in the thread's folder, and Alt+T again hides it; the shell keeps running.
+In Orchestrator's sidebar: Enter goes to a session or resumes it, N starts one, F2 renames it, and Delete takes it off the list without touching the tool's data. Under the threads, **History** lists the past sessions of Claude Code, Codex and OpenCode, from every project, including ones you never started here. Enter reads one in the main area, and Enter again resumes it as a thread. F forks it into a new thread, P pins it to the top, F2 renames it, Delete archives it, / searches every thread and past session, and R reads History again. LazyCode never writes to the tools' own files. A thread runs in its tool's own screen. W in the sidebar, or **New Thread in a Worktree…** in the ◆ menu, starts a thread on a new branch in its own folder, next to the repository's in `<repo>.worktrees`, so several agents can work on one repository at once; the thread's title shows its branch. From the ◆ menu a thread commits everything changed in its folder (**Commit Thread…**), merges its branch back into the folder it was made from once that's committed (**Merge Thread Back**), or pushes its branch and opens a pull request with gh (**Open Pull Request**). LazyCode never removes a worktree: `git worktree remove` does. Alt+T in Orchestrator opens the thread's own terminal in a drawer above the composer, in the thread's folder, and Alt+T again hides it; the shell keeps running.
 
 In the Git view: P pushes, L pulls, F fetches, S stages, U unstages, C commits, B switches branch, N makes a branch, M merges, X aborts a merge, O opens the file, and Enter opens a diff or commit.
 
@@ -204,7 +205,8 @@ In a file:
 | Go back to one cursor | Esc |
 | Find (exact text and case). Arrow keys move between matches. | Ctrl+F |
 | Replace. Enter replaces, and Alt+A replaces all. | Ctrl+R |
-| Go to definition, rename, format. These need the language's server: `gopls`, `pyright` or `typescript-language-server`. | F12, F2, F3 |
+| Go to definition, rename, format. These need the language's server, such as `gopls`, `pyright`, `typescript-language-server`, `rust-analyzer` or `clangd`. | F12, F2, F3 |
+| Next and previous problem the server found. The docs and problems at the cursor. | F8, Shift+F8. Alt+I |
 | Open the command bar | Esc, then `:` |
 
 ## Commands
@@ -220,7 +222,8 @@ Press `:` in the file tree, or Esc then `:` in a file.
 | `:repo create` | Create a GitHub repository through `gh`, after showing the command |
 | `:definition`, `:rename`, `:format` | Language server actions |
 | `:project close` | Close this project's tabs and move to the next project |
-| `:play`, `:p` | Run this directory's project, or go to its tab if it's running. `:play cargo build` sets and remembers the command. |
+| `:play`, `:p` | Open Run and start this folder's environment. `:play NAME` starts one service, `:play stop` and `:play restart` act on what's running, and `:play cargo build` runs and remembers a command. |
+| `:usage` | Usage and statistics of the AI tools (Alt+U) |
 | `:term claude` | Run a command in a new terminal tab, here an AI tool |
 | `:term` | Open your shell in a new terminal tab |
 | `:project`, `:dir` | Switch project or directory |
@@ -259,7 +262,7 @@ The actions:
 | Files and find | `file.save`, `file.open_by_name`, `find.open`, `find.replace` |
 | Language servers | `lsp.definition`, `lsp.rename`, `lsp.format` |
 | Tabs and splits | `tab.previous`, `.next`, `.close`, `.enter`, `split.right`, `split.next` |
-| Running and sessions | `run.play`, `ai.mode`, `view.sessions`, `view.files`, `view.search`, `view.git`, `session.new`, `session.hide` |
+| Running and sessions | `run.play`, `app.usage`, `ai.mode`, `view.sessions`, `view.files`, `view.search`, `view.git`, `session.new`, `session.hide`, `session.show`, `sidebar.tab` |
 | Panels and tree | `panel.toggle_second`, `view.move`, `tree.up`, `.down`, `.open`, `.close`, `.select`, `.refresh` |
 | Switching | `project.switch`, `directory.switch`, `command.open` |
 

@@ -208,6 +208,34 @@ func (s Snapshot) Index(needle []byte, from int) int {
 	return -1
 }
 
+// IndexAll returns where each match of needle starts, in order and not overlapping, stopping once it
+// has limit of them (no limit below 1). Each chunk is copied once, where calling Index for every
+// match would copy one per match.
+func (s Snapshot) IndexAll(needle []byte, limit int) []int {
+	if len(needle) == 0 {
+		return nil
+	}
+	var found []int
+	buf := make([]byte, 0, min(s.Len(), searchChunk+len(needle)-1))
+	next := 0 // Where the next match may start: after the last one.
+	for at := 0; at+len(needle) <= s.Len(); at += searchChunk {
+		buf = s.appendRange(buf[:0], s.root, at, min(at+searchChunk+len(needle)-1, s.Len()))
+		for i := max(next-at, 0); ; {
+			j := bytes.Index(buf[i:], needle)
+			if j < 0 {
+				break
+			}
+			found = append(found, at+i+j)
+			if len(found) == limit {
+				return found
+			}
+			i += j + len(needle)
+			next = at + i
+		}
+	}
+	return found
+}
+
 // LastIndex returns the offset of the last match of needle that ends at or before
 // end, or -1.
 func (s Snapshot) LastIndex(needle []byte, end int) int {

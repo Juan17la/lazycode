@@ -42,6 +42,7 @@ func (a *app) draw() {
 	}
 	s.Clear()
 	s.HideCursor()
+	a.caretOn = false
 	clear(a.hits) // Their closures hold closed tabs, whose screens are the biggest thing in memory.
 	a.hits = a.hits[:0]
 	w, h := s.Size()
@@ -68,7 +69,9 @@ func (a *app) draw() {
 	}
 
 	a.aiSync()
-	if a.aiMode {
+	if a.page != nil && !a.pageDocked() {
+		a.page.draw(a, rect{0, pick(h > 4, 2, 1), w, max(0, h-pick(h > 4, 4, 2))})
+	} else if a.aiMode {
 		a.drawAIMode(st)
 	} else {
 		first, second, _ := a.regions()
@@ -88,6 +91,9 @@ func (a *app) draw() {
 	a.hits = append(a.hits, a.deferred...)
 	a.deferred = a.deferred[:0]
 	a.joinLines()
+	a.drawHover(w, h)
+	a.drawHint(w)
+	a.drawCompletion(w, h)
 	if a.review != nil {
 		a.drawReview(w, h)
 	}
@@ -593,8 +599,16 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 	}
 	current, _ := e.Position()
 	colours := syntax.NewCursor(a.highlightSpans(e.File)) // Only what's on screen is looked up.
+	problems := a.visibleProblems(e.File, e.ScrollLine, e.ScrollLine+r.h)
+	style := func(c editor.Cell) tcell.Style {
+		st := a.cellStyle(c, colours.At(c.Offset))
+		if len(problems.spans) > 0 {
+			st = problems.style(a, c.Offset, st)
+		}
+		return st
+	}
 	// Which line and how far along it each row shows, so that the mouse can go the other way.
-	type place struct{ line, col, end int } // end is where the next row of the line starts, or -1.
+	type place struct{ line, col, end, indent int } // end is where the next row of the line starts, or -1. indent is where the row's text starts.
 	rows := make([]place, 0, r.h)
 	drawGutter := func(row, line int, first bool) {
 		if gutter == 0 {
@@ -603,6 +617,9 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 		style := a.th.muted
 		if line == current {
 			style = a.th.accent
+		}
+		if severity, ok := problems.worst[line]; ok {
+			style = a.severityStyle(severity).Bold(line == current)
 		}
 		if first {
 			a.put(r.x, r.y+row, r.x+gutter, fmt.Sprintf(" %*d", gutter-2, line+1), style)
@@ -614,15 +631,16 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 	for line := e.ScrollLine; len(rows) < r.h && line < e.File.LineCount(); line++ {
 		if !wrap {
 			row := len(rows)
-			rows = append(rows, place{line, e.ScrollCol, -1})
+			rows = append(rows, place{line, e.ScrollCol, -1, 0})
 			drawGutter(row, line, true)
 			for _, c := range e.Row(line, textWidth) {
-				a.screen.Put(r.x+gutter+c.X, r.y+row, c.Text, a.cellStyle(c, colours.At(c.Offset)))
+				a.screen.Put(r.x+gutter+c.X, r.y+row, c.Text, style(c))
 			}
 			continue
 		}
 		top := len(rows)
 		breaks := e.WrapBreaks(line, textWidth)
+		indent := e.WrapIndent(line, textWidth)
 		for i, start := range breaks {
 			if len(rows) == r.h {
 				break
@@ -632,12 +650,12 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 			if i+1 < len(breaks) {
 				end = breaks[i+1]
 			}
-			rows = append(rows, place{line, start, end})
+			rows = append(rows, place{line, start, end, editor.WrapX(breaks, i, indent, start)})
 		}
 		for _, c := range e.Row(line, textWidth*r.h) {
 			i := editor.WrapRowOf(breaks, c.X)
 			if row := top + i; row < r.h {
-				a.screen.Put(r.x+gutter+c.X-breaks[i], r.y+row, c.Text, a.cellStyle(c, colours.At(c.Offset)))
+				a.screen.Put(r.x+gutter+editor.WrapX(breaks, i, indent, c.X), r.y+row, c.Text, style(c))
 			}
 		}
 	}
@@ -649,6 +667,7 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 		}
 		if visible && x >= 0 && x < textWidth && y >= 0 && y < r.h {
 			a.screen.ShowCursor(r.x+gutter+x, r.y+y)
+			a.caretX, a.caretY, a.caretOn = r.x+gutter+x, r.y+y, true
 		}
 	}
 	// A place on screen, in the file. Past the last row means the end of the last line.
@@ -664,7 +683,7 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 			}
 			return last.line, last.col + textWidth - 1
 		}
-		col = rows[row].col + max(0, x-r.x-gutter)
+		col = rows[row].col + max(0, x-r.x-gutter-rows[row].indent)
 		if end := rows[row].end; end >= 0 { // Past a short row's end stays on that row.
 			col = min(col, end-1)
 		}
@@ -679,6 +698,11 @@ func (a *app) drawEditor(st *dirState, p *pane, it *tabItem, r rect, focused boo
 				a.focusTab()
 			}
 			line, col := placeAt(x, y)
+			if mods&tcell.ModCtrl != 0 && a.mouse.clicks == 1 { // Ctrl+click goes to the definition, as in VS Code.
+				e.GoTo(line, col, false)
+				a.definition()
+				return
+			}
 			if mods&tcell.ModAlt != 0 {
 				e.ToggleCursor(line, col)
 				return
@@ -804,7 +828,7 @@ func (a *app) drawStatus(w, h int) {
 	case a.onboard != nil: // Its keys are on its own screen.
 	case a.git.busy != "":
 		a.put(1, y, w, a.git.busy, a.th.accent)
-	case a.tabFocused && it != nil && it.term != nil && it.term.ScrolledBack() > 0:
+	case a.page == nil && a.tabFocused && it != nil && it.term != nil && it.term.ScrolledBack() > 0:
 		a.put(1, y, w, fmt.Sprintf("Looking back %d lines. Scroll down or type to return.", it.term.ScrolledBack()), a.th.muted)
 	default:
 		a.drawStatusBar(it, w, y)
@@ -815,9 +839,13 @@ func (a *app) drawStatus(w, h int) {
 // right where the cursor is and the buttons for the dock and word wrap.
 func (a *app) drawStatusBar(it *tabItem, w, y int) {
 	label, colour := a.mode()
+	if a.page != nil {
+		label, colour = a.page.label(), "green"
+	}
 	x := a.put(0, y, w, " "+label+" ", a.pill(colour)) + 1
 	segments := []statusSegment{}
-	hints := a.hints("file.save", "save", "find.open", "find", "command.open", "commands", "app.menu", "menu", "app.shortcuts", "keys")
+	hints := a.hints("file.save", "save", "find.open", "find", "app.palette", "commands", "app.menu", "menu")
+	hintStyle := a.th.muted
 	switch {
 	case a.tabFocused && it != nil && it.ed != nil:
 		line, col := it.ed.Position()
@@ -829,6 +857,16 @@ func (a *app) drawStatusBar(it *tabItem, w, y int) {
 		}
 		if n := it.ed.CursorCount(); n > 1 {
 			segments = append(segments, statusSegment{fmt.Sprintf("%d cursors  ", n), a.th.icon["purple"], nil})
+		}
+		if errs, warns := a.problemCounts(it.ed.File); errs+warns > 0 {
+			worst := 2
+			if errs > 0 {
+				worst = 1
+			}
+			segments = append(segments, statusSegment{fmt.Sprintf("✖ %d ⚠ %d  ", errs, warns), a.severityStyle(worst), func() { a.nextProblem(1) }})
+		}
+		if p, ok := a.problemAtCursor(it); ok { // What's wrong on this line, where the hints go.
+			hints, hintStyle = severityIcon(p.severity)+" "+p.message, a.severityStyle(p.severity)
 		}
 		segments = append(segments, statusSegment{fmt.Sprintf("Ln %d, Col %d ", line+1, col+1), a.th.icon["yellow"], nil})
 		wrap := either(a.cfg.Editor.WordWrap, " ↵ Wrap ", " → NoWrap ")
@@ -845,11 +883,20 @@ func (a *app) drawStatusBar(it *tabItem, w, y int) {
 	case a.focusedView() == viewAI:
 		hints = "Enter open   n new   F2 rename   Del hide   " + a.hints("ai.mode", either(a.aiMode, "editor", "AI mode"))
 	default:
-		hints = "Enter open   Tab go to editor   : commands   " + a.hints("app.menu", "menu", "project.switch", "projects", "directory.switch", "folders", "view.terminal", "terminal", "app.shortcuts", "keys")
+		hints = "Enter open   Tab go to editor   " + a.hints("app.palette", "commands", "app.menu", "menu", "project.switch", "projects", "directory.switch", "folders", "view.terminal", "terminal")
 	}
-	segments = append(segments, a.dockSegment())
+	if a.page != nil {
+		hints, segments = a.page.hints(), nil
+		segments = append(segments, statusSegment{" × Close ", a.th.icon["red"], a.closePage})
+	} else {
+		segments = append(segments, a.dockSegment())
+	}
 	free := a.drawSegments(segments, y, w)
-	a.put(x, y, max(x, free-1), fitHints(hints, free-1-x), a.th.muted)
+	if hintStyle != a.th.muted { // A problem's message: cut, not dropped.
+		a.put(x, y, max(x, free-1), runewidth.Truncate(strings.ReplaceAll(hints, "\n", " "), free-1-x, "…"), hintStyle)
+	} else {
+		a.put(x, y, max(x, free-1), fitHints(hints, free-1-x), a.th.muted)
+	}
 }
 
 // fitHints drops whole hints from the end, so that none is ever cut in the middle of a word.

@@ -14,15 +14,23 @@ import (
 	"strings"
 
 	"github.com/Juan17la/lazycode/internal/textrules"
+	lua "github.com/tree-sitter-grammars/tree-sitter-lua/bindings/go"
+	toml "github.com/tree-sitter-grammars/tree-sitter-toml/bindings/go"
+	yaml "github.com/tree-sitter-grammars/tree-sitter-yaml/bindings/go"
 	ts "github.com/tree-sitter/go-tree-sitter"
 	bash "github.com/tree-sitter/tree-sitter-bash/bindings/go"
+	csharp "github.com/tree-sitter/tree-sitter-c-sharp/bindings/go"
 	clang "github.com/tree-sitter/tree-sitter-c/bindings/go"
+	cpp "github.com/tree-sitter/tree-sitter-cpp/bindings/go"
 	css "github.com/tree-sitter/tree-sitter-css/bindings/go"
 	golang "github.com/tree-sitter/tree-sitter-go/bindings/go"
 	html "github.com/tree-sitter/tree-sitter-html/bindings/go"
+	java "github.com/tree-sitter/tree-sitter-java/bindings/go"
 	javascript "github.com/tree-sitter/tree-sitter-javascript/bindings/go"
 	json "github.com/tree-sitter/tree-sitter-json/bindings/go"
+	php "github.com/tree-sitter/tree-sitter-php/bindings/go"
 	python "github.com/tree-sitter/tree-sitter-python/bindings/go"
+	ruby "github.com/tree-sitter/tree-sitter-ruby/bindings/go"
 	rust "github.com/tree-sitter/tree-sitter-rust/bindings/go"
 	typescript "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
 )
@@ -51,6 +59,14 @@ var langs = []*Lang{
 	{"TSX", "tsx", func() *ts.Language { return ts.NewLanguage(typescript.LanguageTSX()) }, []string{"javascript", "typescript", "javascript-jsx"}, nil},
 	{"Rust", "rust", func() *ts.Language { return ts.NewLanguage(rust.Language()) }, []string{"rust"}, nil},
 	{"C", "c", func() *ts.Language { return ts.NewLanguage(clang.Language()) }, []string{"c"}, nil},
+	{"C++", "cpp", func() *ts.Language { return ts.NewLanguage(cpp.Language()) }, []string{"c", "cpp"}, nil},
+	{"C#", "csharp", func() *ts.Language { return ts.NewLanguage(csharp.Language()) }, []string{"c-sharp"}, nil},
+	{"Java", "java", func() *ts.Language { return ts.NewLanguage(java.Language()) }, []string{"java"}, nil},
+	{"PHP", "php", func() *ts.Language { return ts.NewLanguage(php.LanguagePHP()) }, []string{"php"}, nil},
+	{"Ruby", "ruby", func() *ts.Language { return ts.NewLanguage(ruby.Language()) }, []string{"ruby"}, nil},
+	{"Lua", "lua", func() *ts.Language { return ts.NewLanguage(lua.Language()) }, []string{"lua"}, nil},
+	{"YAML", "yaml", func() *ts.Language { return ts.NewLanguage(yaml.Language()) }, []string{"yaml"}, nil},
+	{"TOML", "toml", func() *ts.Language { return ts.NewLanguage(toml.Language()) }, []string{"toml"}, nil},
 	{"JSON", "json", func() *ts.Language { return ts.NewLanguage(json.Language()) }, []string{"json"}, nil},
 	{"Shell", "bash", func() *ts.Language { return ts.NewLanguage(bash.Language()) }, []string{"bash"}, nil},
 	{"HTML", "html", func() *ts.Language { return ts.NewLanguage(html.Language()) }, []string{"html"}, nil},
@@ -61,6 +77,12 @@ var extensions = map[string]string{
 	".go": "go", ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript",
 	".jsx": "jsx", ".ts": "typescript", ".tsx": "tsx", ".rs": "rust", ".c": "c", ".h": "c", ".json": "json",
 	".sh": "bash", ".bash": "bash", ".html": "html", ".htm": "html", ".css": "css",
+	".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".cs": "csharp",
+	".java": "java", ".php": "php", ".rb": "ruby", ".rake": "ruby", ".gemspec": "ruby", ".lua": "lua",
+	".yaml": "yaml", ".yml": "yaml", ".toml": "toml",
+	// shortcut: the plain grammars, so comments in JSONC and nesting in SCSS and Less colour less
+	// exactly; their own grammars are the upgrade if people ask.
+	".jsonc": "json", ".scss": "css", ".less": "css",
 }
 
 // packs holds language packs' rules, by extension. Only the UI goroutine uses it.

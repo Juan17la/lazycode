@@ -14,6 +14,22 @@ func TestDefaultLanguagesParse(t *testing.T) {
 		{"javascript", "function a() { return 1; }\n", "function ((( {\n"},
 		{"python", "def a():\n    return 1\n", "def (((:\n"},
 		{"typescript", "function a(b: number): number { return b; }\n", "function a(b: : { \n"},
+		{"jsx", "const a = <b id=\"x\">hi</b>;\n", "const a = <b id=>;\n"},
+		{"tsx", "const a = (b: number) => <div>{b}</div>;\n", "const a = (b: : ) => <div>;\n"},
+		{"rust", "fn a() -> i32 { 1 }\n", "fn a( -> {\n"},
+		{"c", "int a(void) { return 1; }\n", "int a( { return\n"},
+		{"cpp", "class A { public: int b() { return 1; } };\n", "class A { public: int b( { };\n"},
+		{"csharp", "class A { int B() { return 1; } }\n", "class A { int B( { }\n"},
+		{"java", "class A { int b() { return 1; } }\n", "class A { int b( { }\n"},
+		{"php", "<?php\nfunction a() { return 1; }\n", "<?php\nfunction a( { return\n"},
+		{"ruby", "def a\n  1\nend\n", "def a(\n  1\n"},
+		{"lua", "local function a() return 1 end\n", "local function a( return\n"},
+		{"json", "{\"a\": [1, true, null]}\n", "{\"a\": [1,, }\n"},
+		{"yaml", "a: 1\nb:\n  - c\n", "a: [1\n"},
+		{"toml", "[a]\nb = 1\n", "[a\nb = = 1\n"},
+		{"bash", "if [ -n \"$a\" ]; then echo a; fi\n", "if then fi fi\n"},
+		{"html", "<div class=\"a\">b</div>\n", "<div class=\"a\n"},
+		{"css", "a { color: red; }\n", "a { color: red; \n"},
 	} {
 		if hasErrors, err := Check(tc.language, []byte(tc.good)); err != nil || hasErrors {
 			t.Errorf("%s valid code: hasErrors=%v err=%v", tc.language, hasErrors, err)
@@ -46,6 +62,8 @@ func TestForPath(t *testing.T) {
 	for path, want := range map[string]string{
 		"a.go": "Go", "a.PY": "Python", "x/a.js": "JavaScript", "a.mjs": "JavaScript", "a.cjs": "JavaScript",
 		"a.jsx": "JSX", "a.ts": "TypeScript", "a.tsx": "TSX", "a.txt": "", "Makefile": "", "go": "", ".go": "Go",
+		"a.hpp": "C++", "a.cs": "C#", "A.java": "Java", "a.php": "PHP", "a.rb": "Ruby", "a.lua": "Lua", "a.yml": "YAML", "Cargo.toml": "TOML",
+		"a.jsonc": "JSON", "a.scss": "CSS", "a.less": "CSS",
 	} {
 		got := ""
 		if l := ForPath(path); l != nil {
@@ -87,6 +105,14 @@ func TestSpansPerLanguage(t *testing.T) {
 		{"a.ts", "interface A { b: string }\nconst x: number = 1\n", map[string]Class{"interface": Keyword, "const": Keyword, "1": Literal}},
 		{"a.tsx", "const a = <div className=\"x\">hi</div>\n", map[string]Class{"const": Keyword, "\"x\"": Literal}},
 		{"a.jsx", "const a = <b id=\"x\">hi</b>\n", map[string]Class{"const": Keyword, "\"x\"": Literal}},
+		{"a.cpp", "class A {};\n// c\nint f() { return 1; }\n", map[string]Class{"class": Keyword, "// c": Comment, "return": Keyword, "1": Literal}},
+		{"a.cs", "class A { int F() { return 1; } } // c\n", map[string]Class{"class": Keyword, "return": Keyword, "1": Literal, "// c": Comment}},
+		{"A.java", "class A { int f() { return 1; } } // c\n", map[string]Class{"class": Keyword, "return": Keyword, "1": Literal, "// c": Comment}},
+		{"a.php", "<?php\nfunction f() { return 'a'; } // c\n", map[string]Class{"function": Keyword, "return": Keyword, "'a'": Literal, "// c": Comment}},
+		{"a.rb", "def f\n  'a' # c\nend\n", map[string]Class{"def": Keyword, "end": Keyword, "'a'": Literal, "# c": Comment}},
+		{"a.lua", "local function f() return 1 end -- c\n", map[string]Class{"local": Keyword, "function": Keyword, "1": Literal, "-- c": Comment}},
+		{"a.yaml", "key: 1 # c\n", map[string]Class{"1": Literal, "# c": Comment}},
+		{"a.toml", "key = \"v\" # c\n", map[string]Class{"\"v\"": Literal, "# c": Comment}},
 	} {
 		got := classesOf(t, tc.path, tc.src)
 		for word, class := range tc.want {

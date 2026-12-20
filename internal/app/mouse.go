@@ -60,6 +60,8 @@ func (a *app) handleMouse(ev *tcell.EventMouse) {
 	m.held = left
 	if pressed { // Only a new press: the release that ends a click mustn't wipe what that click said.
 		a.message = ""
+		a.complete, a.hint = nil, nil
+		a.closeHover()
 		if now := time.Now(); x == m.lastX && y == m.lastY && now.Sub(m.lastAt) < doubleClick {
 			m.clicks = m.clicks%3 + 1
 			m.lastAt = now
@@ -176,6 +178,14 @@ func (a *app) copyTermSelection() {
 // addTerminalHit gives focus on a click, and passes mouse events to the tool if it asked for them
 // (doc 07). If it didn't, dragging selects text and copies it on release.
 func (a *app) addTerminalHit(st *dirState, p *pane, it *tabItem, r rect) {
+	a.terminalHit(it, r, func() {
+		st.focus = p
+		a.focusTab()
+	})
+}
+
+// terminalHit is addTerminalHit for a terminal that's anywhere, with how to give it focus.
+func (a *app) terminalHit(it *tabItem, r rect, focus func()) {
 	a.hits = append(a.hits, hit{
 		area: r,
 		raw: func(ev *tcell.EventMouse) {
@@ -183,8 +193,7 @@ func (a *app) addTerminalHit(st *dirState, p *pane, it *tabItem, r rect) {
 			buttons := ev.Buttons()
 			if buttons&tcell.Button1 != 0 {
 				a.closeFind()
-				st.focus = p
-				a.focusTab()
+				focus()
 				clampX := func(v int) int { return max(r.x, min(v, r.x+r.w-1)) }
 				clampY := func(v int) int { return max(r.y, min(v, r.y+r.h-1)) }
 				if it.term.WantsMouse() { // Its own selection needs the whole drag, wherever the mouse goes.

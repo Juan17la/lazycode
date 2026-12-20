@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/Juan17la/lazycode/internal/lsp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,7 +87,7 @@ func fakeInstaller(t *testing.T) (log string) {
 	}
 	bin := t.TempDir()
 	log = filepath.Join(bin, "npm.log")
-	script := "#!/bin/sh\necho \"$PWD $*\" > " + log + "\n"
+	script := "#!/bin/sh\necho \"$PWD $*\" >> " + log + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -109,17 +110,17 @@ func TestInstallShowsCommandAndRunsOutsideTheProjectAfterConfirming(t *testing.T
 
 	u.key(tcell.KeyDown)
 	u.key(tcell.KeyDown)
-	u.wait("go isn't installed") // Go's row says what's in the way, and can't be picked.
+	u.wait("Installing gopls needs go or brew") // Go's row says what's in the way, and can't be picked.
 	u.press(" ")
 	u.wait("[ ] Go")
 
 	u.key(tcell.KeyDown)
-	u.wait("npm install -g pyright") // Q-68: the exact command, as soon as it's on the row.
+	u.wait(`--prefix "$HOME/.local" pyright`) // Q-68: the exact command, as soon as it's on the row.
 	u.press(" ")
 	u.wait("[x] Python")
 	u.key(tcell.KeyEnter)
 
-	u.wait("by running: npm install -g pyright")
+	u.wait("by running: npm install -g --prefix")
 	if _, err := os.Stat(log); err == nil {
 		t.Fatal("ran before confirming")
 	}
@@ -131,7 +132,7 @@ func TestInstallShowsCommandAndRunsOutsideTheProjectAfterConfirming(t *testing.T
 		got, _ = os.ReadFile(log)
 		time.Sleep(5 * time.Millisecond)
 	}
-	if want := filepath.Dir(u.dir) + " install -g pyright\n"; string(got) != want {
+	if want := filepath.Dir(u.dir) + " install -g --prefix " + os.Getenv("HOME") + "/.local pyright\n"; string(got) != want {
 		t.Fatalf("ran as %q, want %q", got, want)
 	}
 }
@@ -145,7 +146,7 @@ func TestDecliningAnInstallRunsNothing(t *testing.T) {
 	u.press(" ")
 	u.wait("[x] Python")
 	u.key(tcell.KeyEnter)
-	u.wait("by running: npm install -g pyright")
+	u.wait("by running: npm install -g --prefix")
 	u.key(tcell.KeyEsc)
 	u.waitGone("Welcome to LazyCode")
 	if _, err := os.Stat(log); err == nil {
@@ -158,4 +159,17 @@ func TestOnlyMacOSExplainsCtrlK(t *testing.T) {
 	if !has("darwin") || has("linux") || has("windows") {
 		t.Fatal("wrong note for an OS")
 	}
+}
+
+func TestLanguageListScrollsOnAShortScreen(t *testing.T) {
+	u := firstRun(t)
+	u.wait("Continue")
+	for range 1 + len(lsp.Languages) { // To the last row; one more wraps to the top.
+		u.key(tcell.KeyDown)
+	}
+	u.wait("taplo") // The last language, below the fold on 80x25.
+	u.wait("Continue")
+	u.key(tcell.KeyEsc)
+	u.waitGone("Welcome to LazyCode")
+	u.quitNow()
 }

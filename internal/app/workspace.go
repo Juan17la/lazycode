@@ -133,6 +133,7 @@ func (a *app) closeProjectThen(closing project.Project, finish func(project.Proj
 			}
 		}
 	}
+	running = append(running, a.runs.namesIn(closing.Dirs)...)
 	slices.Sort(running)
 	proceed := func() {
 		a.askUnsaved(inScope, "before closing "+closing.Name, map[*buffer.File]bool{}, func() { finish(closing) })
@@ -164,6 +165,7 @@ func (a *app) finishCloseProject(closed project.Project) {
 	}
 	a.tabFocused = false
 	a.stopServers(closed.Dirs)
+	a.closeRuns(closed.Dirs)
 	if len(a.projects) == 1 {
 		a.afterSwitch()
 		a.message = "Closed the tabs of " + closed.Name + ". It's the only project, so it stays open."
@@ -330,6 +332,10 @@ func (a *app) removeDir(name, dir string) {
 				return
 			}
 		}
+	}
+	if names := a.runs.namesIn([]string{dir}); len(names) > 0 {
+		a.message = "Stop what runs in " + filepath.Base(dir) + " first: " + strings.Join(names, ", ") + "."
+		return
 	}
 	if a.projects[a.project].Unsaved {
 		a.message = "This folder isn't in a project."
@@ -572,7 +578,7 @@ func (a *app) openStart() {
 	browse := func() {
 		a.openFolderBrowser("Open a folder", "Open this folder", either(home == "", a.dirPath(), home), chosen)
 	}
-	a.openModal(&modal{title: "✻ LazyCode", width: 72, compact: true, keep: true,
+	a.openModal(&modal{title: "✻ LazyCode", width: 72, keep: true,
 		hint: "↑↓ move   1-9 pick   Enter open",
 		buttons: []modalButton{
 			{label: "Open a folder…", key: 'o', run: browse},

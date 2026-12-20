@@ -596,6 +596,10 @@ func hasConflictMarkers(path string) bool {
 
 // stageAll stages everything that isn't staged yet.
 func (a *app) stageAll() {
+	if a.gitRoot() == "" { // Not a repository, or its status isn't read yet.
+		a.message = "There's nothing to stage here yet."
+		return
+	}
 	var files []git.File
 	for _, f := range a.git.st.Files {
 		if f.Kind != git.Staged {

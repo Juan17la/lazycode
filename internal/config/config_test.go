@@ -58,7 +58,7 @@ func TestPartialFileKeepsOtherDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Editor.TabSize != 8 || c.UI.Theme != "dark" || c.Terminal.Scrollback != 1000 {
+	if c.Editor.TabSize != 8 || c.UI.Theme != DefaultTheme || c.Terminal.Scrollback != 1000 {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -97,6 +97,10 @@ resume_args = ["--restore-chat-history"]
 	}
 	if _, err := Load(write(t, "[sessions]\nsleep_after_minutes = -1\n")); err == nil {
 		t.Fatal("a negative time was accepted")
+	}
+	// Keys the removed chats read are still accepted, so an older config keeps loading.
+	if _, err := Load(write(t, "[sessions]\nask_before = \"all\"\nagent_memory_mb = 0\n[[harness]]\nname = \"x\"\ncommand = \"x\"\nformat = \"text\"\nperm_args = { all = [\"-y\"] }\n")); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -149,7 +153,7 @@ func TestFirstConfigHoldsTheChoices(t *testing.T) {
 	if c.UI.Theme != "light" || !c.Editor.AutoSave {
 		t.Fatalf("theme %q, auto-save %v", c.UI.Theme, c.Editor.AutoSave)
 	}
-	if FirstConfig("dark", false) != Template {
+	if FirstConfig(DefaultTheme, false) != Template {
 		t.Fatal("the defaults should be the template")
 	}
 }

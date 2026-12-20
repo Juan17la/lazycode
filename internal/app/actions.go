@@ -11,6 +11,9 @@ import (
 // do runs an action from the keymap. Every name here is listed in keymap's defaults, and
 // a test checks that each one is handled.
 func (a *app) do(action string) bool {
+	if a.leavePage(action) {
+		return true
+	}
 	a.aiSync()
 	if a.aiMode && a.doInAIMode(action) {
 		return true
@@ -20,7 +23,7 @@ func (a *app) do(action string) bool {
 	}
 	switch action {
 	case "run.play":
-		a.playCommand("")
+		a.runButtonPressed()
 	case "ai.mode":
 		a.toggleAIMode()
 	case "view.sessions": // The threads, in Orchestrator's sidebar.
@@ -102,8 +105,14 @@ func (a *app) do(action string) bool {
 		a.openPlugins()
 	case "app.store":
 		a.storeCommand()
+	case "app.palette":
+		a.openPalette()
 	case "app.shortcuts":
 		a.openShortcuts()
+	case "app.usage":
+		a.toggleUsage()
+	case "app.bots":
+		a.toggleBots()
 	case "app.onboarding":
 		a.openOnboarding()
 	case "app.quit":
@@ -230,10 +239,18 @@ func (a *app) doInEditor(action string) bool {
 		a.openFind(it, true)
 	case "lsp.definition":
 		a.definition()
+	case "lsp.complete":
+		a.suggestCommand()
 	case "lsp.rename":
 		a.renameCommand()
 	case "lsp.format":
 		a.format()
+	case "lsp.hover":
+		a.hover()
+	case "lsp.next_problem":
+		a.nextProblem(1)
+	case "lsp.previous_problem":
+		a.nextProblem(-1)
 	default:
 		return false
 	}

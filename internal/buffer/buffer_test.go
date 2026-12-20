@@ -3,6 +3,7 @@ package buffer
 import (
 	"bytes"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -269,6 +270,37 @@ func TestIndexAcrossChunksAndPieces(t *testing.T) {
 	}
 	if got := b.Index(needle, -5); got != 0 {
 		t.Fatalf("negative from: %d", got)
+	}
+}
+
+// IndexAll finds what calling Index from after each match finds, across chunk edges and pieces.
+func TestIndexAllMatchesRepeatedIndex(t *testing.T) {
+	filler := strings.Repeat("ab", searchChunk/2-2)
+	b := New([]byte(filler + "needle" + filler + "needleneedle" + "tail"))
+	edit(t, b, Edit{10, 10, "nee"})
+	edit(t, b, Edit{13, 13, "dle"}) // A match across two pieces.
+	for _, needle := range []string{"needle", "ab", "b", "ba", "aba", "x", "tail", "eneed"} {
+		var want []int // From the plain text, without the buffer's chunks.
+		text := b.Slice(0, b.Len())
+		for at := bytes.Index(text, []byte(needle)); at >= 0; {
+			want = append(want, at)
+			next := bytes.Index(text[at+len(needle):], []byte(needle))
+			if next < 0 {
+				break
+			}
+			at += len(needle) + next
+		}
+		if got := b.IndexAll([]byte(needle), 0); !slices.Equal(got, want) {
+			t.Errorf("%q: %d matches, want %d", needle, len(got), len(want))
+		}
+		if len(want) > 3 {
+			if got := b.IndexAll([]byte(needle), 3); !slices.Equal(got, want[:3]) {
+				t.Errorf("%q with a limit: %v, want %v", needle, got, want[:3])
+			}
+		}
+	}
+	if got := b.IndexAll(nil, 0); got != nil {
+		t.Errorf("empty needle: %v", got)
 	}
 }
 

@@ -145,7 +145,9 @@ func (a *app) paintBackground(st *dirState, w, h int) {
 	}
 	first, second, _ := a.regions()
 	var panes []*pane
-	if !a.aiMode { // Their areas are from the editor's last frame.
+	if a.page != nil { // It's over the panels.
+		first, second = rect{}, rect{}
+	} else if !a.aiMode { // Their areas are from the editor's last frame.
 		panes = a.shownPanes(st)
 	}
 	for y := range h {

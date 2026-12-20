@@ -1,9 +1,8 @@
-// Package run works out what :play runs (Q-56): a command remembered for the directory, or one
-// detected from the project's files.
+// Package run works out what :play runs (Q-56): the services remembered for the directory, or those
+// detected from the project's files. It also reads what they print.
 package run
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,91 +10,55 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
 
-// Detect proposes a command for a TypeScript, JavaScript, Python or Go project (FR-10.2).
-func Detect(dir string) (string, bool) {
-	exists := func(name string) bool {
-		_, err := os.Stat(filepath.Join(dir, name))
-		return err == nil
-	}
-	if command, ok := detectNode(dir, exists); ok {
-		return command, true
-	}
-	if exists("go.mod") {
-		return detectGo(dir)
-	}
-	python := "python3"
-	if runtime.GOOS == "windows" {
-		python = "python"
-	}
-	for _, name := range []string{"main.py", "app.py"} {
-		if exists(name) {
-			return python + " " + name, true
-		}
-	}
-	return "", false
+// Service is a command that a folder's environment can run.
+type Service struct {
+	Name    string `toml:"name"`
+	Command string `toml:"command"`
+	Dir     string `toml:"dir,omitempty"` // Where it runs, under the folder and with forward slashes. Empty is the folder.
+	On      bool   `toml:"on"`            // Part of the environment. For a detected one, suggested for it.
+	Kind    string `toml:"-"`             // What it was found in, such as npm or make.
 }
 
-func detectNode(dir string, exists func(string) bool) (string, bool) {
-	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
-	if err != nil {
-		switch {
-		case exists("index.js"):
-			return "node index.js", true
-		case exists("index.ts"):
-			return "npx tsx index.ts", true
-		}
-		return "", false
+// Unique is name, or with a number after it if one of services has that name already.
+func Unique(services []Service, name string) string {
+	taken := func(name string) bool {
+		return slices.ContainsFunc(services, func(s Service) bool { return strings.EqualFold(s.Name, name) })
 	}
-	manager := "npm"
-	for lock, name := range map[string]string{"pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun"} {
-		if exists(lock) {
-			manager = name
+	if !taken(name) {
+		return name
+	}
+	for n := 2; ; n++ {
+		if numbered := fmt.Sprintf("%s %d", name, n); !taken(numbered) {
+			return numbered
 		}
 	}
-	var pkg struct {
-		Scripts map[string]string `json:"scripts"`
-		Main    string            `json:"main"`
-	}
-	if err := json.Unmarshal(data, &pkg); err != nil {
-		return "", false // Asking beats guessing from a broken file.
-	}
-	for _, script := range []string{"dev", "start"} {
-		if pkg.Scripts[script] != "" {
-			return manager + " run " + script, true
-		}
-	}
-	switch {
-	case exists("index.js"):
-		return "node index.js", true
-	case exists("index.ts"):
-		return "npx tsx index.ts", true
-	}
-	return "", false
 }
 
-// detectGo finds the main package: this folder's, or the only one under cmd.
-func detectGo(dir string) (string, bool) {
-	if matches, _ := filepath.Glob(filepath.Join(dir, "*.go")); len(matches) > 0 {
-		return "go run .", true
+// NameFor is what a command typed by the user is called: what it runs, when that's easy to tell.
+func NameFor(command string) string {
+	words := strings.Fields(command)
+	if len(words) == 0 {
+		return "command"
 	}
-	entries, err := os.ReadDir(filepath.Join(dir, "cmd"))
-	if err != nil {
-		return "", false
-	}
-	var commands []string
-	for _, entry := range entries {
-		if entry.IsDir() {
-			commands = append(commands, entry.Name())
+	rest := words
+	if slices.Contains([]string{"npm", "pnpm", "yarn", "bun", "make", "just", "task", "deno", "go", "uv", "poetry"}, words[0]) {
+		rest = words[1:]
+		if len(rest) > 0 && (rest[0] == "run" || rest[0] == "task") {
+			rest = rest[1:]
 		}
 	}
-	if len(commands) == 1 {
-		return "go run ./cmd/" + commands[0], true
+	for _, word := range []string{append(rest, words[0])[0], words[0]} {
+		name := filepath.Base(filepath.FromSlash(word))
+		if safeName.MatchString(name) && name != "." {
+			return name
+		}
 	}
-	return "", false // Several commands, and any guess could be wrong.
+	return "command"
 }
 
 // Shell returns how to run a command line that the user wrote or confirmed.
@@ -121,8 +84,9 @@ type savedFile struct {
 }
 
 type savedDirectory struct {
-	Path string `toml:"path"`
-	Play string `toml:"play"`
+	Path    string    `toml:"path"`
+	Play    string    `toml:"play,omitempty"` // Before there were services: the one command. Read, no longer written.
+	Service []Service `toml:"service"`
 }
 
 func (s *Saved) load() (savedFile, error) {
@@ -133,29 +97,46 @@ func (s *Saved) load() (savedFile, error) {
 	return file, nil
 }
 
-// Command returns the command remembered for dir.
-func (s *Saved) Command(dir string) (string, bool, error) {
+// Services returns what's remembered for dir: its environment, and whatever else was run there. It's
+// empty if nothing is. A play command, from before there were services, is the only one.
+func (s *Saved) Services(dir string) ([]Service, error) {
 	file, err := s.load()
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	i := slices.IndexFunc(file.Directory, func(d savedDirectory) bool { return d.Path == dir })
-	if i < 0 || file.Directory[i].Play == "" {
-		return "", false, nil
+	if i < 0 {
+		return nil, nil
 	}
-	return file.Directory[i].Play, true, nil
+	d := file.Directory[i]
+	if len(d.Service) == 0 && d.Play != "" {
+		d.Service = []Service{{Command: d.Play, On: true}}
+	}
+	var out []Service
+	for _, one := range d.Service {
+		if strings.TrimSpace(one.Command) == "" {
+			continue
+		}
+		if one.Name == "" {
+			one.Name = NameFor(one.Command)
+		}
+		one.Name = Unique(out, one.Name)
+		out = append(out, one)
+	}
+	return out, nil
 }
 
-// Remember saves the command for dir. A broken file is reported and not replaced.
-func (s *Saved) Remember(dir, command string) error {
+// SetServices saves what's remembered for dir. A broken file is reported and not replaced.
+func (s *Saved) SetServices(dir string, services []Service) error {
 	file, err := s.load()
 	if err != nil {
 		return err
 	}
+	entry := savedDirectory{Path: dir, Service: services}
 	if i := slices.IndexFunc(file.Directory, func(d savedDirectory) bool { return d.Path == dir }); i >= 0 {
-		file.Directory[i].Play = command
+		file.Directory[i] = entry
 	} else {
-		file.Directory = append(file.Directory, savedDirectory{dir, command})
+		file.Directory = append(file.Directory, entry)
 	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
