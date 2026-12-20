@@ -154,17 +154,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb kitty xdotool x11-xkb-utils x11-xserver-utils libgl1-mesa-dri
+          sudo apt-get install -y -qq xvfb kitty xdotool x11-xkb-utils libgl1-mesa-dri
           go build -o "$RUNNER_TEMP/keytest" ./cmd/keytest
-          # TEMPORARY: the raw bytes Kitty sends for F keys, with the keyboard modes tcell asks for.
-          cat > "$RUNNER_TEMP/raw.sh" <<'EOS'
-          kitty --config NONE sh -c 'printf "\033[>4;2m\033[>1u\033[?9001h"; stty raw -echo; timeout 40 cat > "$0"' "$RUNNER_TEMP/raw.bin" &
-          i=0; until w=$(xdotool search --onlyvisible --class kitty 2>/dev/null | head -n 1) && [ -n "$w" ]; do i=$((i+1)); [ $i -le 30 ] || exit 1; sleep 1; done
-          xdotool windowfocus "$w" || true; sleep 3
-          for k in F1 ctrl+F2 F10 alt+d; do xdotool key $k; sleep 0.5; done; sleep 2
-          xmodmap -pm || true; od -c "$RUNNER_TEMP/raw.bin"; kill %1 || true
-          EOS
-          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x800x24" sh "$RUNNER_TEMP/raw.sh" || true
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x800x24" sh scripts/keytest-kitty.sh "$RUNNER_TEMP/keytest"
       - name: macOS Terminal
         if: runner.os == 'macOS'
