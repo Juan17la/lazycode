@@ -495,6 +495,7 @@ func TestNewFileFromTreeAndStageAll(t *testing.T) {
 	u.press("a")
 	u.until(func() bool { return strings.Contains(u.git("status", "--porcelain"), "A  a.txt") })
 	u.until(func() bool { return strings.Contains(u.git("status", "--porcelain"), "A  fresh.txt") })
+	u.wait("Staged (2)") // The app has read it too, or a stages again.
 	u.press("a")
 	u.wait("Everything is staged already.")
 }

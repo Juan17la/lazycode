@@ -48,7 +48,8 @@ func (u *ui) git(args ...string) string {
 
 func (u *ui) gitIn(dir string, args ...string) string {
 	u.t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	// No optional locks, as the app: a test polling status mustn't make the app's own git commands fail on index.lock.
+	cmd := exec.Command("git", append([]string{"--no-optional-locks", "-C", dir}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		u.t.Fatalf("git %v: %v\n%s", args, err, out)

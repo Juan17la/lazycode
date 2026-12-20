@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,14 +195,6 @@ func (a *app) drawChatLines(lines []chatLine, area rect, first int) {
 			a.hits = append(a.hits, hit{area: rect{area.x, y, area.w, 1}, click: func(int, int, tcell.ModMask) { click() }})
 		}
 	}
-}
-
-// tokens is a count as 200K or 1M.
-func tokens(n int) string {
-	if n >= 1000000 {
-		return fmt.Sprintf("%dM", n/1000000)
-	}
-	return fmt.Sprintf("%dK", n/1000)
 }
 
 func oneLine(s string) string {
